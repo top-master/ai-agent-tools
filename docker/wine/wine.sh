@@ -1,0 +1,118 @@
+#!/bin/bash
+# Manage the Wine docker image (debian:12-slim + 32-bit Wine). Wine RUNS Windows
+# binaries on Linux -- no emulator. This is the only script that builds; run.sh
+# only runs.
+#
+# Build ONCE and reuse: with no flags this builds the image only if it is not
+# already present, then leaves it in place for every later run. Do NOT delete it
+# as part of a normal flow -- `--delete` exists for cleanup but should stay
+# uncalled so agents keep reusing the one image.
+#
+#   ./wine.sh              build if missing (reuse if present) -> agent-tools:wine
+#   ./wine.sh --mingw      same, with the MinGW cross-compiler -> agent-tools:wine-mingw
+#
+# Cross toolchain (with --mingw): clang by DEFAULT -- it accepts MSVC SEH
+# (__try/__except) that gcc-mingw rejects. `--gcc` (alias `--GCC`) keeps the plain
+# gcc-mingw toolchain instead. A clang image still installs gcc-mingw (for its
+# sysroot/libstdc++) and can switch to gcc per-run via run-xd.sh --gcc.
+#   ./wine.sh --force      rebuild even if it already exists
+#   ./wine.sh --export     build if missing, then archive it (docker export|bzip2)
+#   ./wine.sh --delete     remove the image (cleanup only; normally never called)
+#
+# Arch (default 64-bit) -- selects BOTH the wine runtime and (with --mingw) the
+# MinGW cross-compiler, so the image RUNS the arch it BUILDS:
+#   --64bit / --x86-64        include 64-bit (wine64 + g++-mingw-w64-x86-64) [default]
+#   --32bit / --i686 / --x86  include 32-bit (wine32:i386 + g++-mingw-w64-i686)
+#   --no-64bit / --no-x86-64  drop 64-bit
+#   --no-32bit / --no-i686 / --no-x86   drop 32-bit
+# Default is 64-bit only; pass --32bit to also add 32-bit, or --no-64bit for a
+# 32-bit-only image. A 64-bit (win64) image also RUNS 32-bit .exe via WoW64.
+# Each MinGW arch is ~0.4-0.5 GB. Dropping both is refused. A rebuild (--force)
+# keeps the same tag but changes what it contains, so note which arch(es) an
+# existing image was built with.
+#
+# --export writes <dir>/agent-tools-wine[-mingw].image.tar.bz2 (dir defaults to
+# ~/projects/docker-images), reloadable with:
+#     bunzip2 -c <file> | docker import - agent-tools:wine
+#
+# Docker access: uses $DOCKER (default `docker`); set DOCKER="sudo docker" if
+# your user needs sudo to reach the daemon.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+with_mingw=0
+force=0
+do_export=0
+do_delete=0
+default_mingw=clang   # cross toolchain: clang (default, does MSVC SEH) or gcc
+arch_x86_64=1    # default: 64-bit
+arch_i686=0
+with_nasm=1      # nasm assembler: installed by default; --no-asm / --no-nasm drops it
+export_dir="$HOME/projects/docker-images"
+for arg in "$@"; do
+  case "$arg" in
+    --mingw)     with_mingw=1 ;;
+    --force|--rebuild) force=1 ;;
+    --export)    do_export=1 ;;
+    --export=*)  do_export=1; export_dir="${arg#--export=}" ;;
+    --delete|--rm) do_delete=1 ;;
+    --gcc|--GCC)                    default_mingw=gcc ;;
+    --clang|--CLANG)                default_mingw=clang ;;
+    # nasm is installed by default (perlasm can emit NASM syntax for x86/x86_64,
+    # and some asm toolchains prefer it); these drop it.
+    --no-ASM|--no-asm|--no-nasm)    with_nasm=0 ;;
+    --64bit|--x86-64)               arch_x86_64=1 ;;
+    --32bit|--i686|--x86)           arch_i686=1 ;;
+    --no-x86-64|--no-64bit)         arch_x86_64=0 ;;
+    --no-i686|--no-x86|--no-32bit)  arch_i686=0 ;;
+    -h|--help)   sed -n '2,31p' "$0"; exit 0 ;;
+    *) echo "unknown arg: '$arg' (see $0 --help)" >&2; exit 2 ;;
+  esac
+done
+
+# Refuse dropping both arches -- that would install neither wine nor a compiler.
+if [ "$arch_x86_64" = 0 ] && [ "$arch_i686" = 0 ]; then
+  echo "wine.sh: cannot drop both arches (--no-32bit with --no-64bit)" >&2
+  exit 2
+fi
+
+tag="agent-tools:wine"; [ "$with_mingw" = 1 ] && tag="agent-tools:wine-mingw"
+DOCKER="${DOCKER:-docker}"
+
+image_exists() { $DOCKER image inspect "$tag" >/dev/null 2>&1; }
+
+# --delete: cleanup only. Kept available but not part of the normal flow.
+if [ "$do_delete" = 1 ]; then
+  echo ">> deleting image '$tag' ..."
+  $DOCKER image rm -f "$tag" >/dev/null 2>&1 || true
+  echo ">> deleted (rebuild later with: $0${with_mingw:+ --mingw})"
+  exit 0
+fi
+
+# Build once; reuse thereafter.
+if image_exists && [ "$force" = 0 ]; then
+  echo ">> '$tag' already built -- reusing (pass --force to rebuild)."
+else
+  echo ">> building '$tag' (mingw=$with_mingw toolchain=$default_mingw x86_64=$arch_x86_64 i686=$arch_i686) ..."
+  DOCKER_BUILDKIT=0 $DOCKER build -t "$tag" \
+    --build-arg "WITH_MINGW=$with_mingw" \
+    --build-arg "WITH_NASM=$with_nasm" \
+    --build-arg "DEFAULT_MINGW=$default_mingw" \
+    --build-arg "ARCH_X86_64=$arch_x86_64" \
+    --build-arg "ARCH_I686=$arch_i686" \
+    -f Dockerfile .
+  echo ">> built '$tag'"
+fi
+
+# --export: archive the image with docker export | bzip2 (xkalq-server style), so
+# it can be reloaded even if the base image or apt packages ever disappear.
+if [ "$do_export" = 1 ]; then
+  mkdir -p "$export_dir"
+  out="$(printf '%s' "$tag" | tr '/:' '__').image.tar.bz2"
+  echo ">> archiving '$tag' -> $export_dir/$out ..."
+  cid="$($DOCKER create "$tag")"
+  $DOCKER export "$cid" | bzip2 > "$export_dir/$out"
+  $DOCKER rm -f "$cid" >/dev/null
+  echo ">> archived: $export_dir/$out"
+  echo "   reload with:  bunzip2 -c $export_dir/$out | $DOCKER import - $tag"
+fi
