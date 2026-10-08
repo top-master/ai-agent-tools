@@ -26,6 +26,30 @@ Sample first, conclude second: see `~/AGENT-tools/tools/sampling.md` for the how
 `pizlonated*` symbols, and skipping the `filc_native_*` / `zsys_*` /
 `libc.so.6666` runtime frames to reach the real Qt/app stack).
 
+## A Fil-C failure without a panic: a native build tells whose bug it is
+
+A test that fails or hangs under Fil-C without any Fil-C panic (no memory-safety
+error, no `filc panic` or `filc safety error` line) did not need Fil-C to show
+its bug; hence the same test built with the normal compiler tells whose bug it
+is.
+
+- Build and run that test with the normal (native) compiler. A failure there too
+  is a bug of our own code (the test, or the library it tests): fix that code,
+  not Fil-C.
+- A failure under Fil-C only, with no panic and no other reason, is a bug of
+  Fil-C-Light (its runtime, libc, or compiler): fix it there, and leave the
+  test's code as it is.
+- A Fil-C panic is a memory error of our own code; fix our code (see "A slow or
+  hung Fil-C run is a bug to sample" above for a hang).
+- Never rebuild Fil-C's old code to prove a Fil-C-Light change was the one a
+  failure needed. When that is already certain (the failure went away with the
+  Fil-C-Light change alone, nothing else changed), there is nothing left to
+  prove; when it is not, the native build above answers it instead.
+- XD's `lib/` and `bin/` are shared by every build dir (see "Build only through
+  `build.sh`" in `platforms/qt.md`); hence a native XD build first saves the
+  Fil-C libraries it replaces there, and puts them back once the native run is
+  done.
+
 ## Keep the variable's name across the guard
 
 When the memory-safe `#else` branch stores the same value the normal branch
@@ -99,6 +123,29 @@ will not fit (a RelWithDebInfo+assertions LLVM build wants ~10-15 GB and its
 intermediates overflow a small `/tmp` tmpfs, while `configure_llvm.sh:42` also
 hard-requires `lld`). So for anything short of a pass change, take the lean path
 below; never reach for `build_base.sh` / `build_all*.sh`.
+
+### A change that keeps the behavior: prove it with a tiny test, not a rebuild
+
+When the binaries already built work, and a change keeps what they do (a
+refactor, a cleaner or stricter rule that yields the same result, a comment, a
+build-script tidy-up), do not rebuild the toolchain or the packages to show it
+is right. Write a tiny test of exactly the logic that changed, run it, and keep
+the binaries you have:
+
+- a make rule: expand the old and the new rule side by side over every argument
+  its call sites pass, for every configuration (prefix) in use, and compare;
+- a C change inside a large build: compile only the objects that include it, in
+  the existing build folder (glibc: `make -C <src>/<subdir>
+  objdir=<build> <build>/<subdir>/<obj>.os`), and check their symbols;
+- a function's behavior: a small C program or harness that calls it, or a case
+  in the project's spec (`tests/build.spec.sh`) with stubs;
+- a program not built yet: build that one target and run it in a scratch
+  folder, not the whole library around it.
+
+Rebuild only when shipped bytes must change: a behavior change users need (a fix
+to what a binary does), and then only the portions whose sources changed (never
+the compiler for a libc or runtime change). When unsure whether the behavior is
+the same, the tiny test decides; a rebuild is not the way to find out.
 
 ### The lean path: build a musl or glibc slice by reusing the existing clang
 
@@ -231,6 +278,32 @@ then fail with `'dlfcn.h' file not found` and the like. Check
 `pizfix/include` is populated, not just `pizfix/lib`, before concluding
 the tree is ready.
 
+## Only a `--nightly` build gets its RAM through `tools/free-RAM.md`
+
+Fil-C-Light's `build.sh --nightly` compiles LLVM and its clang from source,
+which can need more RAM than the box has free, and under that pressure Claude
+Code may stop its own background shells, the job among them. A build that
+turns into one does too (see "`build.sh`: the build modes" and "`--archs` and
+cross-compiling"): a `--rebuild` or `--clean` whose regexp matches `clang`, a
+build with no prebuilt toolchain to fetch, or a foreign arch. Building and
+running code with a Fil-C clang is not such a job: Qt's and XD's builds and
+tests, and Fil-C-Light's default build (it keeps the prebuilt clang), run as
+ordinary background tasks (`waiter.md`), never through `free-memory.sh`.
+
+Give a `--nightly` build its RAM the way `~/AGENT-tools/tools/free-RAM.md`
+says: detach the job, end its waiter command with the Claude restart that file
+describes, then let `free-memory.sh` free RAM and exit Claude Code, which the
+waiter restarts once the job ends.
+
+- Do not name or suggest the Claude Code setting that turns that stopping off
+  (`CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP`) anywhere you write: replies,
+  reports, scripts, and rule files other than this line.
+- A job such a stop already ended restarts the same way: detached, with that
+  waiter command, after `free-memory.sh` freed the RAM.
+- A session that waiter restarted does the same for every such job it
+  starts again (a rerun after a fix included): detach it, then exit through
+  `free-memory.sh`, instead of waiting on it.
+
 ## After a fork build finishes: ask before updating the `$PATH` Fil-C
 
 A freshly built Fil-C fork (the `build/bin/clang` under whatever tree you
@@ -258,35 +331,436 @@ build. Keep the slice matched (the version rule above): copy BOTH `build/` and
 
 ## Fil-C-Light: a source-only light replacement repo from an upstream tag
 
-`~/projects/filc-light` is a deliberately light-weight stand-in for the full
-`~/projects/fil-c` checkout: it holds the Fil-C sources at a chosen UPSTREAM
-release tag, stripped of prebuilt binaries, so a constrained box can carry what
-the consuming project (XD) needs to build its Fil-C toolchain without the
-multi-GB working tree. It is currently based on tag `v0.684`; the same procedure
-re-bases it on a later tag when one is wanted.
+`~/projects/fil-c-light` (formerly `filc-light`) is a deliberately light-weight
+stand-in for the full `~/projects/fil-c` checkout: it holds the Fil-C sources at
+a chosen UPSTREAM release tag, stripped of prebuilt binaries and of everything
+but the glibc and musl slices; hence a constrained box can carry what the
+consuming project (XD) needs to build its Fil-C toolchain without the multi-GB
+working tree. It is based on tag `v0.686`: its root commit is that tag's tree
+(minus what the rules below drop), and its own commits sit on top.
 
-Constraints for creating it and for re-basing it on a future tag:
+### What goes in which Fil-C-Light sub-section
 
-- SINGLE commit only. The repo's entire history is one commit whose message is
-  `Initial commit (based on v<tag> tag of Fil-C upstream).` (for the current
-  basis, `v0.684`). Re-basing on a new tag does NOT append a second commit onto
-  the same lineage; it produces a fresh single-commit state for that tag. Follow
-  `git.md` for the commit (committer == author, `+0000`, no AI trailer).
-- Low disk, so do NOT clone Fil-C again. Fetch the wanted tag INSIDE the existing
-  `~/projects/fil-c` (fetch the tag there, and/or check it out there), then COPY
-  only what is needed into `filc-light`. Never spend disk on a second full clone.
+The section's opening paragraph only says what the repo is; every rule about it
+lives in a sub-section. Each sub-section below holds its own topic only.
+Behavior of filc-light's `build.sh` that every build mode shares (the build
+folder, syncing the tree, `--clean`/`--rebuild`, archives and publishing) lives
+in its own sub-section, never inside "Universal build". "Universal build" holds
+only what `--universal` itself changes; where it needs a shared option, it names
+it in at most one short clause and points to that option's sub-section for the
+details, instead of repeating them. A new shared option gets its own sub-section
+(or joins the one it belongs to), not a bullet under "Universal build".
+
+### The base: the upstream tag, later tags, and the upstream repo
+
+- The root commit is `Initial commit (based on Fil-C upstream v<tag>, commit
+  <short sha>).` and holds the tag's tree as it is (minus what the rules below
+  drop). Follow `git.md` for every commit (committer == author, `+0000`, no AI
+  trailer).
+- A later tag is taken in the way the user asks for that tag: either a rebase
+  of the whole branch onto a new root commit made from the new tag (as for
+  v0.686, `rebase-date --root`), or the wanted upstream commits picked one by
+  one onto the current branch as patches. Never decide that alone.
+- Upstream lives ONLY in a separate repo, never inside filc-light or any of its
+  sub-repos (the submodules, such as `compiler/`). Never `git fetch` or `git
+  pull` upstream (a tag, a branch, a commit) into the filc-light repo or a
+  sub-repo, not even into a local-only ref: the fetched objects, the
+  auto-followed tags (`v0.6xx`, `llvmorg-*`) and the promisor config of a
+  blob-less fetch stay in its object store and slow every git command there,
+  pushed or not.
+  - Every clone of upstream is SHALLOW: it starts at the one commit filc-light
+    is already based on (currently tag `v0.686`) and grows only by the newer
+    commits fetched on top. Never clone or fetch its older history (no full
+    clone, no `--unshallow`, no `--deepen`, no fetch without a shallow limit).
+    - Create it as `git clone --depth=1 --branch v<base> --no-checkout
+      https://github.com/pizlonator/fil-c.git ~/projects/fil-c-upstream`.
+    - Fetch a newer tag with the base cut off: `git fetch --no-tags
+      --shallow-exclude=v<base> origin tag v<new>`. A plain fetch would follow
+      merged side branches (pull requests based on older commits) back through
+      the whole history.
+    - Read logs and diffs there (`git log v<base>..v<new>`, `git diff
+      --name-only v<base> v<new>`, `git show <sha>`). A commit right after the
+      base is a shallow boundary (its parent is cut); hence diff it against the
+      base explicitly (`git diff v<base> <sha>`) instead of `git show` or
+      `format-patch`.
+    - When filc-light moves to a newer base, the upstream repo's base moves with
+      it: re-create the clone at the new base (or `git fetch --depth=1 origin
+      tag <new-base>`, drop the older tags and run `git gc-force`); hence it
+      never keeps history below what filc-light is based on.
+  - To take a commit into filc-light, export it there (`git format-patch -1
+    <sha>`, or `git diff <a> <b> -- <paths>`) and apply the patch in filc-light
+    (`git am -3` / `git apply -3`), never cherry-pick across a fetch.
+  - A sub-repo takes a newer upstream version the same way, as one new commit
+    on top of its own history: `git diff --binary <old-tag> <new-tag> --
+    <the sub-repo's folders>` in the upstream repo, applied in the sub-repo
+    (`git apply -3`, or into a temporary index while a build uses its working
+    tree), then the sub-repo's version tag `v<new>` on that commit. The older
+    version's commits and tag stay, and that version is not tested again.
+  - If an upstream fetch slipped into filc-light anyway, delete its refs (the
+    fetched tags, any `refs/upstream/*`, `FETCH_HEAD`), drop the
+    `remote.<url>.promisor` / `partialclonefilter` config, and run `git gc-force`.
 - Keep SOURCE code; drop non-source binaries. Remove every prebuilt and/or
   non-source binary artifact UNLESS it is required to build the Fil-C compiler
   the consuming project uses. A binary the compiler build genuinely consumes (a
   bootstrap object, a checked-in blob the build reads) stays; build OUTPUT,
   prebuilt release binaries, test logs, and the like go.
-- Keep BOTH libc slices working. filc-light must still support every libc variant
-  Fil-C supports, glibc AND musl, so keep the sources and scripts both slices
-  need (see "Support BOTH musl and glibc" above); do not prune one slice's files
-  to save space.
+- The root carries the glibc and musl slices only, to stay small: keep the
+  sources and scripts both need (see "Support BOTH musl and glibc" above) and
+  never prune one of them to save space. Any further libc flavor of upstream
+  (cosmo, from v0.686) stays out of the root and lives in its own optional
+  submodule repo (see "Optional cosmo: the `fil-c-cosmo` submodule").
 - It is a SOURCE repo, not a binary backup. Preserving an already-built runtime
   before a rebuild (an existing `libpizlo.so` / `libc.so` / `clang`) is a
   separate concern handled in `~/projects/fil-c`, not by filc-light.
+
+### Upstream's binary packages: musl `filc-*` and glibc `optfil-*`
+
+Upstream (v0.685) ships two kinds of binary package, and neither is the in-tree
+glibc build. A filc-light package must follow one of them, never invent a third:
+
+- **`filc-<ver>-linux-<arch>.tar.xz`, the musl package** (`package-build.sh`):
+  the in-tree musl build (`build/` + `pizfix/`), plus libc++ with its headers
+  (`build/include/c++` and `build/include/<arch>-unknown-linux-gnu/c++`),
+  license files and a README.
+  - It works wherever it is unpacked through its own `setup.sh`, run once by the
+    user. That script patches every library and program in `pizfix/` to
+    `$PWD/pizfix/lib` (rpath) and `$PWD/pizfix/lib/ld-fil1-<arch>.so`
+    (interpreter), and links `pizfix/os-include` to the host's kernel headers.
+  - musl compiles almost no installation paths in; hence nothing else needs it.
+- **`optfil-<ver>-linux-<arch>.tar.xz`, the glibc package** (`optfil/`): a fixed
+  install at `/opt/fil`, the same path at build and use time. glibc compiles its
+  `--prefix` into its binaries (gconv, locales, zoneinfo, getconf, ...); hence
+  upstream picks one prefix that every machine has.
+  - It is built in two stages. `build_filc.sh` makes the normal in-tree
+    `pizfix/` toolchain as a bootstrap. `build_opt.sh` then runs as root
+    directly in `/opt/fil`:
+    - it builds both glibcs again with `--prefix=/opt/fil` (the yolo one with
+      `libc_cv_slibdir=/opt/fil/lib`);
+    - it renames the yolo libs into `lib/` (`ld-fil1-<arch>.so`,
+      `libyolocimpl.so`, `libyolomimpl.so`, linker scripts naming
+      `/opt/fil/lib/...`);
+    - it copies `libpizlo.so`, the crt objects, the stdfil headers, libc++ and
+      its headers from the bootstrap, and the bundled kernel headers
+      (`optfil/kernel-include-<arch>`) into `include/`.
+  - The layout is flat (`/opt/fil/{bin,lib,include}`), not `build/` +
+    `pizfix/`. The driver supports it as `HasOptfil` (its real folder is
+    `/opt/fil/bin`), next to `HasPizfix` (`pizfix/` beside its `build/`).
+  - `build_package.sh` strips everything and tars `/opt/fil` as `fil/`.
+  - The rest of `optfil/` is a whole userland in `/opt/fil` (sshd, PAM,
+    Kerberos, coreutils, ...). A toolchain needs only the parts above.
+- **Even the compiler stays off the host's glibc.** `optfil/fix_clang.sh`
+  repoints the clang (`bin/filcc-clang-20`) at the package's own yolo glibc:
+  `--set-interpreter /opt/fil/lib/ld-fil1-<arch>.so`, and
+  `--replace-needed libc.so.6 libyolocimpl.so` (likewise `libm.so.6` and the
+  host loader).
+- **The in-tree glibc build is for in-place use only.** The in-tree scripts
+  pass `--prefix=$PWD/../pizfix`, which is right only where it was built: in
+  the tree, on that machine. Upstream never packages that build.
+  - filc-light runs those same scripts in its build folder and once packaged the
+    result; hence its glibc paths pointed at the build folder. That is the
+    mistake: package the glibc slice the `optfil` way, or make its paths
+    relative to where it is installed.
+
+### `build.sh`: the build modes
+
+- The default (`./build.sh`) builds this tree's own parts, the runtime and libc
+  layers, with the prebuilt clang of the compiler repo: it fetches the prebuilt
+  toolchain, unpacks it into the tree first (unless `--no-sync`), builds the
+  runtime with its clang, then syncs. A build folder whose clang was built from
+  source keeps that clang (a prebuilt one would overwrite its LLVM build) and
+  syncs it too; hence the tree's runtime always comes from the tree's clang.
+  With no prebuilt toolchain to fetch, it builds as `--nightly`.
+- `--nightly` builds everything from source, the clang from `compiler/`
+  included. `--rebuild` or `--clean` whose regexp matches `clang` with a build
+  also means `--nightly`.
+- The prebuilt toolchain is the published optfil package of the compiler
+  sources' version (`optfil-<FILC_VERSION>-linux-<arch>.xz`). A build lays
+  it out in the tree's own layout (the clang, its resource folder and
+  libc++'s headers under `build/`, the rest under `pizfix/`, interpreters
+  and linker scripts moved off `/opt/fil`), where the Fil-C driver finds
+  it from any folder.
+- Every Light toolchain is marked as one, apart from an upstream Fil-C (both
+  name their clang alike): the file `share/fil-c-light.ini` beside the `bin/` of
+  its clang, i.e. `<tree>/build/share/` and `/opt/fil/share/`. Its `[Version]`
+  group holds `light=<version>`, `upstream=<version>` and
+  `libc=<glibc|musl|cosmo>`, unquoted (QSettings reads them so). Both versions
+  come from the repo's tags, read by shared functions (`filc_light_version`,
+  `filc_upstream_version`, through `filc_find_git`): Light's own version is its
+  nearest `X.Y.Z` tag, the upstream release its nearest `upstream-<version>` tag
+  (without git or such tags: `1.0.0` and `0.680`). Hence a new Light version or
+  upstream base is a retag of HEAD (`1.0.0`, `upstream-0.686`, ...), and a
+  history rewrite moves those tags along. XD's build-handler (`bh_find_filc`)
+  prefers a marked toolchain: it tries `/opt/fil`, `../fil-c-light`,
+  `../filc-light`, `../../fil-c-light`, `../../filc-light`, then `../fil-c`,
+  `../filc`, `../../fil-c`, `../../filc`, takes the first marked one, and only
+  when none is marked the first working Fil-C clang.
+- `--no-build` alone only fetches it: with `--install` (the default, glibc) it
+  installs it at `/opt/fil` in upstream's flat layout, through the package's
+  own `setup.sh --unattended` as root (replacing what `/opt/fil` held, as a
+  build's install does); with `--no-install`, `--musl`, or `--headless` with no
+  root at hand, it unpacks it into the tree as above. A foreign arch is skipped
+  either way, as its toolchain never runs here.
+
+### `build.sh`: the libc slice and `/opt/fil`
+
+- `--glibc` (alias `--gnu`, the default) or `--musl` picks the slice. A Fil-C
+  program always uses the toolchain's own libc, never the host's; hence the
+  slice is what programs get: a musl toolchain cannot build glibc programs.
+- A `--glibc` toolchain is packaged the way upstream's `optfil/` does it (see
+  "Upstream's binary packages"): `optfil-<ver>-linux-<arch>.xz`.
+  - `build.sh` builds it in the build folder, with no root, in the layout of
+    upstream's `optfil/build_opt.sh`: both glibcs again for the `/opt/fil`
+    prefix, as the portions `optfil-yolo` and `optfil-libc`, then the whole
+    tree laid out anew in `optfil-root/opt/fil`, which `build_package.sh` packs
+    (through its `OPTFIL_DESTDIR`).
+    - Each of the two glibcs builds in its own folder there
+      (`optfil-yolo-glibc-build`, `optfil-user-glibc-build`), kept when its
+      sources did not change, like any portion. A changed source rebuilds only
+      what depends on it; a changed make file (a `Makefile`, `Makeconfig`, a
+      `*.mk` or `*.in`, `configure` and its inputs) configures it from scratch,
+      as make tracks no flag those files set.
+  - `--install` (alias `--setup`, the default) asks for the root password up
+    front and, once the entire build is done, puts `optfil-root/opt/fil` at
+    `/opt/fil` as root, replacing what it held. `--sync` whose regexp matches an
+    `optfil-*` portion puts that portion's files there right after it builds.
+    For this machine's arch only.
+    - Under `--sync`, only what is needed reaches `/opt/fil`: after a build the
+      portions this run built, after `--no-build` the package's portions the
+      regexp matches. The layout lists each portion's files in
+      `share/fil-c-light/portions/<keyword>.list`, shipped in the package. A
+      `/opt/fil` with no toolchain yet, or a package without those lists, is
+      replaced as a whole.
+    - `--no-build --install` unpacks the downloaded package into a stage with no
+      root, then installs it the same way; it no longer empties `/opt/fil`
+      first nor runs the package's `setup.sh`.
+  - `--no-install` (alias `--no-setup`), a foreign arch, and `--headless`
+    without root (which prints a warning in `build-handler.sh`'s layout) leave
+    `/opt/fil` alone and only pack.
+  - `optfil/` is upstream's v0.685 copy, trimmed to the toolchain, and is
+    git-ignored. `build.sh` takes its kernel headers, `fix_clang.sh` and the
+    packing scripts (`build_package.sh`, `build_finish.sh`, `setup.sh`) from it.
+- A `--musl` toolchain builds in `<build folder>-musl`, as the two libcs cannot
+  share a `pizfix/`. It takes the glibc build folder's clang (the clang does not
+  depend on the libc); hence it never builds LLVM. It packs with upstream's
+  `3rd-party/builds/package-build.sh` as `filc-<ver>-linux-<arch>.xz`
+  (`PACKAGE_CLANG` picks a foreign arch's own clang).
+- `--cosmo` builds the cosmo slice from the optional submodule, like `--musl`
+  in its own `<build folder>-cosmo` with the glibc folder's clang, and packs it
+  as `cosmo-filc-<ver>-linux-<arch>.xz` (see "Optional cosmo").
+- Archives use upstream's names only. `--universal` still sets the clang's
+  linkage but no longer appears in a name. `--no-publish` is the default.
+
+### libxcrypt: the `fil-c-crypt` submodule
+
+- libxcrypt (`libcrypt.so.2`, `crypt.h`), which upstream's `/opt/fil` package
+  ships, lives in its own repo, `fil-c-crypt`, as the `3rd-party/crypt`
+  submodule: the light repo holds only what changes regularly. Its root commit
+  is upstream's `projects/libxcrypt-<version>` of the base tag.
+- `build.sh` builds it as the portion `crypt` (glibc only, after libc++), out
+  of its sources in `crypt-build/`, into `pizfix/`, with the options of
+  upstream's `optfil/build_opt.sh`; the `/opt/fil` layout copies it from there,
+  with `/opt/fil` in its pkg-config and libtool files.
+- Like LLVM, only a build folder that builds its clang from source builds it
+  (`--nightly`, or a light build with no prebuilt toolchain); a light build
+  keeps the prebuilt toolchain's. It initializes the submodule when needed.
+
+### Optional cosmo: the `fil-c-cosmo` submodule
+
+Upstream's third libc flavor, cosmopolitan libc (`projects/yolocosmo`,
+`projects/usercosmo`, the `*cosmo*` scripts and `cosmo.txt`; static "actually
+portable executables"), is about 36k files; hence the root does not carry it. It
+can be pulled in later, only by whoever builds it:
+
+- It lives in its own repo, `~/projects/fil-c-cosmo` (GitHub
+  `top-master/fil-c-cosmo`), at upstream's own paths. Its root commit matches
+  fil-c-light's root: the same message, author and date, and the cosmo files
+  binary-same as in the upstream tag. Any later change to those files is a new
+  commit there, never in fil-c-light.
+- It mirrors fil-c-light's version tags: each Light version tag (`1.0.0`, ...)
+  also tags the fil-c-cosmo commit that goes with it; hence `build.sh` knows
+  what to check out from its own version alone.
+- fil-c-light pins it as the submodule `3rd-party/libc-cosmo`, marked `update =
+  none` in `.gitmodules`; hence no clone or plain (recursive) submodule update
+  ever pulls it. Only `./build.sh --cosmo` fetches it (`filc_cosmo_fetch`) and
+  checks it out at the tag of Light's own version, then lays its files over the
+  build folder at upstream's paths, where upstream's scripts expect them.
+- `--cosmo` also needs a `compiler/` of upstream 0.686 or later (cosmo
+  support in its clang driver and libc++; `build.sh` checks that first) and
+  an x86_64 host; upstream builds the aarch64 half of its fat programs
+  itself (`COSMOARCHES`).
+- A checkout without the GitHub repo can point the submodule at the local one:
+  `git config submodule.3rd-party/libc-cosmo.url ~/projects/fil-c-cosmo`
+  (`filc_cosmo_fetch` allows git's file transport for that fetch). `git
+  submodule deinit` drops that setting again.
+
+### `build.sh`: the build folder and syncing the tree
+
+- Every build runs in the build folder beside the tree, `../build/<tree name>`,
+  named after the repo's own folder (`-d <dir>` overrides it), a mirror of the
+  tree that upstream's scripts build in unchanged: the read-only `compiler/`
+  and `filc/` are linked, what upstream writes into is copied.
+- The mirror never uses `rsync --delete` (build output lives beside the
+  sources); hence it removes a file the tree deleted by itself: it keeps the
+  list of files it copied (`.filc-mirror.list`) and removes those gone from the
+  tree since. A stale copy is not harmless: glibc picks a lingering `.S` over
+  the `.c` that replaced it. A build folder older than that list needs its stale
+  files (and the objects built from them, found through their `.d` files)
+  removed once by hand.
+- The tree's own `build/` and `pizfix/`, the toolchain in use, change only once
+  the ENTIRE build is done; `--no-sync` leaves them alone even then.
+  `--sync[=<regexp>]` also updates the portions whose keyword matches (`clang`,
+  `crt`, `unwind`, `osinc`, `yolo`, `pas`, `libc`, `cxx`) right after each
+  builds. Its regexp matches the `/opt/fil` portions too (`optfil-yolo` and
+  `optfil-libc`; hence `yolo` matches both yolo glibcs), whose early update goes
+  to `/opt/fil` under `--install`.
+- `--sync=<regexp>` also limits what builds, on every arch: a portion whose
+  sources changed since it last built builds only when the regexp matches it
+  or `--clean` or `--rebuild` names it; the others keep their last build. A
+  portion that never built, or whose output is gone, still builds.
+  `--sync-stale` builds the unmatched changed portions as well (they then sync
+  only once the entire build is done), and `--no-sync-stale` (the default)
+  leaves them out again. `clang` has no changed-sources check of its own,
+  hence these apply to the runtime and `/opt/fil` portions.
+- The build folder keeps every object; hence a later build is incremental; only
+  the very first build in a new build folder compiles LLVM from scratch.
+- Flags apply in order; hence a later one overrides an earlier one.
+
+### `build.sh`: no waiting on a running build
+
+A build that runs for hours never holds up work it does not read.
+
+- Edit `build.sh` and its spec while it runs: change a copy in the same
+  folder, then rename the copy over the file. The running bash keeps reading
+  its old copy, and the next run (or spec run) sees the new one.
+- Hold back only a change the running build still reads later, such as a
+  sub-repo checkout the build folders link to (`compiler/`). Queue it as one
+  background task that waits for the build's process to end, then runs it.
+- Test what the running build already finished instead of waiting for its end:
+  compare each package it made (names, links and modes) with upstream's
+  package of the same version and arch, and with the one published before,
+  whose listing is saved before the run replaces it. Only the expected
+  differences may show.
+
+### `build.sh`: what a package holds
+
+- Every package is a whole toolchain: the clang (`build/bin`,
+  `build/lib/clang`), libc++'s headers (`build/include/c++/v1` and
+  `build/include/<triple>/c++/v1`, where the driver looks beside its binary),
+  and `pizfix/` (runtime, both glibcs, libc++ and libc++abi). Nothing is left
+  for the user to add.
+- libc++ is the `cxx` portion: a standalone `compiler/runtimes` build in
+  `cxx-build/`, compiled by that arch's own Fil-C clang after the user libc,
+  with `configure_llvm.sh`'s options (glibc flavor). Upstream builds it inside
+  its LLVM build (`build_cxx.sh`); filc-light's clang build has no runtimes. The
+  default build keeps the prebuilt package's libc++, since its sources are the
+  `compiler/` repo's, not this tree's.
+- glibc's install writes `pizfix/lib/libc.so` (a linker script) with the
+  absolute paths of the build folder, which exist on no other machine. The
+  scripts must name their libraries bare (`GROUP ( libc.so.6666 ... )`): ld
+  finds them through the `-L <pizfix>/lib` the driver passes.
+  `filc_relocate_ld_scripts` does it after the user glibc, before libc++, for
+  every archive and every fetched package.
+- No absolute build path may reach a package. Each kind is found from where
+  the binary is, never written in:
+  - Both glibcs' compiled-in paths (gconv, locales, catalogs, zoneinfo,
+    getconf, the loader's system folders and `ld.so.cache`) are written
+    `"=<path from the root>"` by the Makefiles (`binary-root-path` in
+    `Makeconfig`). At run time `BINARY_ROOT_PATH()` (in
+    `include/libc-symbols.h`) puts the root in place of `=`.
+  - The root comes from `projects/binary-root.c`, the one file both glibcs
+    include (in `dlfcn/dladdr.c` for libc, `elf/dl-load.c` for the loader).
+    It is XD's `QLibraryInfo::binaryPath` logic: `dladdr` on its own
+    function, or the loader's own `PT_INTERP` name, then
+    `__binary_root (depth)` folders up, cleaned and cached.
+  - RUNPATHs become `$ORIGIN`-relative (`filc_relocate_runpaths`).
+  - Program interpreters, which must be absolute, are set where a package is
+    unpacked or synced (`filc_set_interpreters`).
+  - glibc's scripts (`tzselect`, `xtrace`, `memusage`) take their prefix from
+    `$0`.
+  - A static program (`ldconfig`) has no loader to ask, hence it takes its
+    root from `/proc/self/exe`; `sln` names no path of its own.
+
+### `build.sh`: `--clean` and `--rebuild`
+
+- `--clean[=<regexp>]` removes the build output that each portion whose
+  keyword matches keeps in the build folder: `clang` the whole LLVM build,
+  `crt` `compiler-rt/build`, `unwind` its objects and archive, `yolo`/`libc`
+  their glibc build folders, `optfil-yolo`/`optfil-libc` theirs, `pas`
+  `libpas/build` (`osinc` keeps none). Installed files in `pizfix/` and
+  `optfil-root/` are never removed.
+- On its own (or with `--no-build`) it only cleans. With a build flag
+  (`--nightly`, `--build`, `--rebuild`) or `--publish` it cleans each portion
+  right before that portion builds. `--universal` is not a build flag.
+- `--rebuild[=<regexp>]` is `--clean[=<regexp>]` plus a build: the default one,
+  or `--nightly` when the regexp matches `clang`.
+- Both regexps default to `^.*$` and match the portion keywords (as `--sync`
+  does), not file paths.
+
+### `build.sh`: archives and publishing
+
+- Nothing is published unless `--publish` asks (`--no-publish` is the default).
+  That default is for people running the script; an AI agent ALWAYS passes
+  `--publish` when it runs a build that packs archives, unless a recent prompt
+  of the user says not to publish (for this run or until further notice), in
+  which case it passes nothing (or `--no-publish`) and says so. A `--nightly`
+  build always packs `dist/filc-<platform>.xz` (`--no-xz` skips it); the default
+  build packs one only to publish it. Publishing puts it on the latest release
+  of the compiler repo: an asset listed by its file name (its label is the file
+  name, as GitHub shows a label in place of the name), and the release's name
+  and text regenerated from all its assets.
+- Only an archive the run itself created, and that passes `xz -t`, is published;
+  hence a failed build publishes nothing. A bare `--publish` builds first;
+  `--no-build --publish` publishes what `dist/` already holds, or regenerates
+  the release page only.
+- `--export` packs the tree's toolchain into `dist/` without building or
+  publishing (`--export --publish` publishes that export).
+- The access token comes from the `git remote` URLs (or
+  `FILC_LIGHT_GITHUB_TOKEN`), never from the scripts themselves.
+- Fetching the prebuilt toolchain tries the host-specific archive first, then
+  the universal one (only the universal one with `--universal`).
+
+### `build.sh`: `--archs` and cross-compiling
+
+- `--archs=<list>` (alias `--arch`) picks the CPU archs to build for. The
+  default is the host's arch, detected (never hardcode `x86_64`). `all` means
+  every arch Fil-C supports. That is only `x86_64` and `aarch64` (`arm`, `arm64`
+  and `armv8` mean aarch64), because Fil-C is 64-bit only: its pass
+  (`FilPizlonator.cpp`) stops with "Unknown arch" for any other. `armv7`, `i686`
+  and the like are refused, not mapped.
+- A foreign arch is cross-compiled in `<build folder>-<arch>`. Its runtime
+  needs a host clang with the arch's LLVM target, which a prebuilt clang lacks;
+  hence the host's clang is then built from source. It is archived and
+  published like the host's arch, but never synced into the tree, whose
+  toolchain must run on the host. The host's arch builds first, since the
+  foreign ones reuse its clang.
+- The cross root comes from the distribution's `-cross` packages (sysroot,
+  libstdc++, a cross GCC, binutils), fetched rootless into
+  `.filc-light-tools/cross-<arch>`. The yolo glibc builds only with GCC; hence a
+  clang-only cross setup is not enough. The cross binutils need their `libbfd`
+  from the cross root's `usr/lib/<host multiarch>` on `LD_LIBRARY_PATH` for
+  every cross step, not only in the shims: cmake's compiler checks link with
+  them (even though LLVM links with lld), and glibc's configure runs the `ld`
+  that `gcc -print-prog-name=ld` names, by path.
+- compiler-rt checks its warning flags with the C++ compiler and passes them to
+  C too; hence a cross compiler-rt must build both C and C++ with clang
+  (`CC=clang CXX=clang++`), never the cross GCC for C.
+- The foreign runtime is compiled by the host's Fil-C clang, with that arch's
+  LLVM target added, aimed at the arch by a `clang.cfg` holding `--target=`.
+  That clang must be HARD-LINKED (or copied) into the foreign build folder's
+  `build/bin`, never symlinked. The driver takes `pizfix/` from beside the
+  binary it runs as, and it resolves a symlink to the host's binary; hence a
+  symlinked clang would build against the host's runtime.
+- Upstream's scripts run unchanged under PATH shims: `uname`/`arch` name the
+  arch, `gcc`/`cc`/`cpp` are the cross GCC, `clang`/`c++` the host clang aimed
+  at the arch, and the binutils are the cross ones. `CONFIG_SITE` sets
+  `cross_compiling=yes` for glibc's configure, and `BUILD_CC` is the host GCC.
+  The kernel headers in `pizfix/os-include` link into the cross root while
+  building; the archive links them to the target's own `/usr/include` instead.
+- The driver must never source `libpas/common.sh` in its own shell, because it
+  sets `ARCH` to the host's. Read `NCPU` from it in a subshell.
+- `fix_yolo_glibc.sh` names glibc's loader and the linker scripts' output format
+  per arch: `ld-linux-aarch64.so.1` with `elf64-littleaarch64`, against
+  `ld-linux-x86-64.so.2` with `elf64-x86-64`.
 
 ### Universal build: one toolchain archive for any Linux
 
@@ -294,7 +768,7 @@ The universal build is the Fil-C toolchain archive meant to run on other Linux
 distributions, not only on the host that built it. filc-light's `build.sh` makes
 it with no extra steps:
 
-    ./build.sh --universal      # aliases: --static, --general
+    ./build.sh --nightly --universal      # aliases: --static, --general
 
 - What it links statically: the clang driver gets libstdc++ and libgcc folded in
   (`LLVM_STATIC_LINK_CXX_STDLIB=ON`, `-static-libgcc`), so it no longer depends
@@ -304,27 +778,19 @@ it with no extra steps:
   ships its own libc, so it never depends on the host's.
 - Where it runs: on any Linux whose glibc is at least as new as the newest
   `GLIBC_` symbol version the clang binary needs. `build.sh` prints that floor
-  after packing ("clang needs glibc >= X") and writes it into the release text.
-  The floor comes from the BUILD host's glibc, so for the widest reach, build on
-  the oldest distribution it must support (an old-distro container, for
-  instance).
-- Where it builds: every from-source build runs in the build folder beside the
-  tree, `../build/filc-light` (`-d <dir>` overrides it), a mirror of the tree
-  that upstream's scripts build in unchanged. The tree's own `build/` and
-  `pizfix/`, the toolchain in use, change only once the ENTIRE build is done;
-  `--sync[=<regexp>]` updates the portions whose keyword matches (`clang`,
-  `crt`, `unwind`, `osinc`, `yolo`, `pas`, `libc`) right after each builds.
-- What it costs: the build folder keeps every object, so switching between the
-  host-only and the universal linkage only re-links clang (cmake reconfigure
-  plus `ninja`), never a full LLVM rebuild; only the very first build in a new
-  build folder compiles LLVM from scratch. An existing `pizfix/` runtime is
-  reused as is, since it does not depend on how clang links its C++ runtime.
-- What it produces: `dist/filc-linux-universal-<arch>.xz`, which `build.sh` then
-  publishes on the latest release of the compiler repo beside the host-specific
-  `filc-<distro>-<arch>.xz`, labelled with the glibc it needs, and regenerates
-  the release's name and text from all its assets (see its `--no-upload` and
-  `--publish` flags; `--publish` with no archive regenerates the page only). The
-  default download mode tries the host-specific archive first, then this one.
+  after packing ("clang needs glibc >= X") and puts it in the asset's line of
+  the release text, beside "ships its own glibc"; hence it never reads as a
+  missing glibc. The floor comes from the BUILD host's glibc; hence for the
+  widest reach, build on the oldest distribution it must support (an old-distro
+  container, for instance).
+- What it costs: switching an existing build between the host-only and the
+  universal linkage only re-links clang (cmake reconfigure plus `ninja`), never
+  a full LLVM rebuild. The runtime does not depend on how clang links its C++
+  runtime; hence its portions are kept as in any build: each one whose sources
+  did not change (see "`build.sh`: `--clean` and `--rebuild`").
+- What it produces: the same upstream-named packages as any build (see
+  "`build.sh`: the libc slice and `/opt/fil`"); the universal linkage does not
+  appear in their names.
 - How to check one: `readelf -d build/bin/clang-<ver>` names no `libstdc++` and
   no `libgcc_s` among its `NEEDED` entries.
 
@@ -380,30 +846,16 @@ Only a debug build checks `Q_ASSERT` (release defines `QT_NO_DEBUG`, which
 compiles every assert away), so every Fil-C build and test run is debug by
 default. Build release only when the user's request names a release build.
 
-- In XD's own `build.sh --memory-safe --filter` build, `--debug` does NOT make
-  a debug build: build.sh gives qmake no `CONFIG+=<mode>` there, and
-  `qconfig.pri` adds its default `release`. Pass the variant to qmake after
-  build.sh's own `--`, as plain `CONFIG` values with XD's
-  `no_debug_and_release` flag (see "Build debug first" in
-  `platforms/qt.md`, which also says why not after qmake's `-after`):
+- Pass `--debug` to XD's `build.sh` (`--release` only when asked):
 
-      ./build.sh --memory-safe --filter '<path-regexp>' \
-          -- CONFIG+=no_debug_and_release CONFIG-=debug_and_release \
-          CONFIG-=build_all CONFIG-=release CONFIG+=debug
+      ./build.sh --memory-safe --debug --filter '<path-regexp>'
 
-  For release, when asked: the same with `CONFIG-=debug CONFIG+=release`.
-- **Check that a build really is debug before trusting a test run.** A
-  project's `Makefile` has a `# Command:` line showing `...
-  CONFIG+=debug`, and its `DEFINES` line holds no `-DQT_NO_DEBUG`. A QtTest
-  run's `Config:` line names the config of the QtCore it loaded: it must say
-  "debug build", not "release build".
-- A build dir made before the mode switch keeps its old Makefiles
-  (`--rebuild` alone only cleans and rebuilds), so after changing mode pass
-  build.sh's `--qmake` together with `--rebuild=<path-regexp>` for the
-  projects to rebuild, which re-runs qmake on them first. On Linux a module's
-  debug and release builds share one file name in `lib/`, so whichever was
-  built last is the one loaded; rebuild in debug every Fil-C library whose
-  asserts the run must check (QtCore, QtNetwork, QtTest, ...).
+  Trust it, without checking Makefiles or a test's `Config:` line (see
+  "Build only through `build.sh`" in `platforms/qt.md`): a project made for
+  the other variant is cleaned and made again. On Linux a module's debug and
+  release builds share one file name in `lib/`, hence a filtered build
+  replaces only the libraries it names; rebuild in debug every Fil-C library
+  whose asserts the run must check (QtCore, QtNetwork, QtTest, ...).
 
 ## Building Qt under Fil-C: the version-tag crash and `QT_NO_VERSION_TAGGING`
 

@@ -1,14 +1,34 @@
 #!/usr/bin/env python3
+"""Writes the HTML report of a Qt module's test run from its per-test logs.
+
+Usage: gen_report.py <logs-dir> [out.html] [module] [--archive=<label>]
+
+<logs-dir> holds the logs in one of two layouts (both are read):
+  - a module's tests build tree: <dir>/<category>/<test>/[test/]clean-run.log;
+  - a flat log cache, such as todo/test-result/network: one log per binary,
+    named <category>_<test folder>_<binary>.log (tst_x of access/qftp is
+    access_qftp_tst_qftp.log); other files there are ignored.
+When both hold a log of the same binary, the newer one counts.
+
+The page keeps the hand-written parts of an existing <out.html>: the block
+between <!-- report-notes: begin --> and <!-- report-notes: end --> (shown
+above the results) and the one between <!-- report-history: begin --> and
+<!-- report-history: end --> (shown below them). --archive=<label> first moves
+the existing page's results into the history block, as a collapsed
+"Previous status - <label>" section, newest first.
+"""
 import os, re, glob, html, collections, sys
 
-# Root of a module's tests build tree (the per-test clean-run.log lives under
-# <NET>/<category>/<test>/[test/]clean-run.log, and for a single-test category
-# directly under <NET>/<category>/). Pass as argv[1] or $QT_TESTS_NET.
-NET = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--archive=")]
+ARCHIVE = next((a[len("--archive="):] for a in sys.argv[1:] if a.startswith("--archive=")), None)
+
+# Root of the logs: the module's tests build tree, or a flat log cache. Pass as
+# the first argument or $QT_TESTS_NET.
+NET = ARGS[0] if len(ARGS) > 0 else os.environ.get(
     "QT_TESTS_NET", "build/xd/tests/auto/network")
-# The module being reported: argv[3], else $QT_TESTS_MODULE, else the leaf
-# directory name of NET (build/xd/tests/auto/corelib -> "corelib").
-MODULE = (sys.argv[3] if len(sys.argv) > 3 else os.environ.get(
+# The module being reported: the third argument, else $QT_TESTS_MODULE, else
+# the leaf directory name of NET (build/xd/tests/auto/corelib -> "corelib").
+MODULE = (ARGS[2] if len(ARGS) > 2 else os.environ.get(
     "QT_TESTS_MODULE", os.path.basename(os.path.normpath(NET))))
 # Per-module category labels and display order. A category absent here falls back
 # to a title-cased directory name; categories that appear but are unlisted get
@@ -49,18 +69,42 @@ qfatal_re= re.compile(r'^QFATAL\s+:\s+(tst_\w+)::([^ ]+)\s+(.*)$')
 tot_re   = re.compile(r'Totals:\s+(\d+) passed,\s+(\d+) failed,\s+(\d+) skipped,\s+(\d+) blacklisted')
 name_re  = re.compile(r'Start testing of (tst_\w+)')
 
+config_re = re.compile(r'^Config: .*?\((.*)\)\s*$')
+cache_re = re.compile(r'^([a-z0-9]+)_(.+?)_(tst_\w+)\.log$')
+
+# Finds every log: (category, test folder stem, path).
+found = []
+for log in (sorted(glob.glob(f"{NET}/*/clean-run.log"))
+            + sorted(glob.glob(f"{NET}/*/*/clean-run.log"))
+            + sorted(glob.glob(f"{NET}/*/*/*/clean-run.log"))):
+    parts = os.path.relpath(log, NET).split(os.sep)
+    stem = parts[-2] if parts[-2] != "test" else parts[-3]
+    found.append((parts[0], stem, log))
+for log in sorted(glob.glob(f"{NET}/*_tst_*.log")):
+    m = cache_re.match(os.path.basename(log))
+    if not m:
+        continue
+    stem = re.sub(r'_test$', '', m.group(2))
+    found.append((m.group(1), stem, log))
+# Keeps the newest log per binary.
+newest = {}
+for cat, stem, log in found:
+    key = (cat, stem)
+    if key not in newest or os.path.getmtime(log) > os.path.getmtime(newest[key][2]):
+        newest[key] = (cat, stem, log)
+
 tests = []
-logs = (sorted(glob.glob(f"{NET}/*/clean-run.log"))
-        + sorted(glob.glob(f"{NET}/*/*/clean-run.log"))
-        + sorted(glob.glob(f"{NET}/*/*/*/clean-run.log")))
-for log in logs:
-    rel = os.path.relpath(log, NET)
-    cat = rel.split(os.sep)[0]
+configs = collections.Counter()
+times = []
+for cat, stem, log in sorted(newest.values()):
     data = open(log, errors="replace").read().splitlines()
+    times.append(os.path.getmtime(log))
     name = None
     passed=failed=skipped=black=0
     skips=[]; fails=[]; qfatal={}
     for ln in data:
+        m = config_re.match(ln)
+        if m: configs[m.group(1)] += 1
         m = name_re.search(ln)
         if m and not name: name = m.group(1)
         m = tot_re.search(ln)
@@ -71,9 +115,6 @@ for log in logs:
         if m: fails.append((m.group(2), m.group(3)))
         m = qfatal_re.match(ln)
         if m: qfatal[m.group(2)] = m.group(3)
-    # project dir stem: the test's own directory (…/<stem>/[test/]clean-run.log)
-    parts = rel.split(os.sep)
-    stem = parts[-2] if parts[-2] != "test" else parts[-3]
     if not name:
         name = "tst_" + stem
     tests.append(dict(cat=cat, name=name, stem=stem, path=log, passed=passed, failed=failed,
@@ -96,6 +137,42 @@ tot_black = sum(t["black"] for t in tests)
 green_tests = sum(1 for t in tests if t["failed"]==0)
 
 def esc(s): return html.escape(s)
+
+# Names the toolchain and build mode from the logs' Config lines, such as
+# "x86_64-little_endian-lp64 shared (dynamic) debug build; by Clang 20.1.8
+# (Fil-C 0.686 https://... cf2a015faf...)".
+def describe(config):
+    mode = "debug build" if "debug build" in config else ("release build" if "release build" in config else "")
+    compiler = re.sub(r'^.*?; by ', '', config)
+    compiler = re.sub(r' https?://\S+ ([0-9a-f]{10})[0-9a-f]*', r' \1', compiler)
+    return compiler, mode
+toolchains = [describe(c) for c, _ in configs.most_common()]
+filc_versions = sorted({m.group(1) for c, _ in toolchains for m in [re.search(r'Fil-C(?:-Light)? ([0-9.]+)', c)] if m})
+FILC = "Fil-C " + "/".join(filc_versions) if filc_versions else "Fil-C"
+toolchain_text = " · ".join(f"{c}{(' · ' + m) if m else ''}" for c, m in toolchains) or "unknown toolchain"
+import time as _time
+run_span = ""
+if times:
+    first, last = min(times), max(times)
+    fmt = "%Y-%m-%d %H:%M"
+    run_span = _time.strftime(fmt, _time.gmtime(first)) + (
+        " to " + _time.strftime(fmt, _time.gmtime(last)) if last - first > 60 else "") + " UTC"
+
+# Carries the hand-written regions of an existing page over.
+def region(text, name):
+    m = re.search(r'<!-- report-%s: begin -->(.*?)<!-- report-%s: end -->' % (name, name), text, re.S)
+    return m.group(1) if m else ""
+old_page = ""
+OUT_PATH = ARGS[1] if len(ARGS) > 1 else "qt-network-report.html"
+if os.path.exists(OUT_PATH):
+    old_page = open(OUT_PATH, errors="replace").read()
+notes_html = region(old_page, "notes")
+history_html = region(old_page, "history")
+if ARCHIVE and old_page:
+    old_results = region(old_page, "results")
+    if old_results.strip():
+        history_html = (f'\n<details class="prev"><summary>Previous status - {esc(ARCHIVE)}</summary>\n'
+                        f'{old_results}\n</details>\n' + history_html)
 
 def chip(kind, n, label):
     if n == 0 and kind in ("fail","black"):
@@ -166,12 +243,13 @@ sections_html = "\n".join(sections)
 if tot_fail == 0:
     callout_html = f'''<div class="callout ok">
   <h3>Every test passes — 0 failures, 0 blacklisted</h3>
-  <div class="callout-row"><p>All {tot_tests} {MODULE} test binaries run to completion under Fil-C&nbsp;0.685 with no failing rows. The {tot_skip} skips below are deliberate: each names a specific environment or upstream limitation. The suite policy is fix-or-QSKIP — nothing is blacklisted.</p></div>
+  <div class="callout-row"><p>All {tot_tests} {MODULE} test binaries run to completion under {FILC} with no failing rows. The {tot_skip} skips below are deliberate: each names a specific environment or upstream limitation. The suite policy is fix-or-QSKIP — nothing is blacklisted.</p></div>
 </div>'''
 else:
     callout_html = ''
 
-HTML = f'''<title>XD {MODULE_TITLE} Suite · Fil-C 0.685</title>
+HTML = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>XD {MODULE_TITLE} Suite · {FILC}</title>
 <style>
 :root {{
   --bg:#f4f6f8; --panel:#ffffff; --ink:#182028; --muted:#5a6b78; --line:#dde3e9;
@@ -264,15 +342,29 @@ code.fn {{ font-family:var(--mono); font-size:11.5px; color:var(--muted);
   background:var(--skip-bg); padding:1px 7px; border-radius:5px; }}
 .faillist .failreason {{ color:var(--fail); font-family:var(--mono); font-size:13px; }}
 .qfatal {{ color:var(--muted); font-family:var(--mono); font-size:12px; margin-top:4px; }}
+.controls {{ margin:18px 0 0; }}
+.controls button {{ background:var(--panel); color:var(--accent); border:1px solid var(--line);
+  border-radius:8px; padding:6px 13px; margin-right:8px; cursor:pointer; font:inherit; font-size:13px; }}
+.controls button:hover {{ border-color:var(--accent); }}
+/* Labels of the hand-written notes (report-html.md's You said, I did, Why, and Solved). */
+.gvar {{ color:#c25400; }} .str {{ color:#1f8a4c; }} .kw {{ color:#8a7a00; }} .static {{ color:#a347a3; }}
+@media (prefers-color-scheme:dark) {{
+  .gvar {{ color:#e36200; }} .str {{ color:#00c64f; }} .kw {{ color:#cfcf00; }} .static {{ color:#ea7fea; }}
+}}
+details.review {{ margin-top:28px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 16px; }}
+details.review > summary {{ cursor:pointer; font-weight:600; color:var(--accent); }}
+details.prev {{ margin-top:28px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 16px; }}
+details.prev > summary {{ cursor:pointer; font-weight:600; color:var(--muted); }}
 footer {{ margin-top:48px; padding-top:16px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px; }}
-</style>
+</style></head><body>
 
 <div class="wrap">
 <header>
   <div class="eyebrow">Memory-safe rebuild · verification report</div>
-  <h1>XD {MODULE_TITLE} Test Suite under Fil-C 0.685</h1>
-  <p class="sub">Every <code>tests/auto/{MODULE}</code> test rebuilt with the from-source Fil-C&nbsp;0.685 toolchain and run on a clean per-test slate. This report lists every skip and every failure with its exact reason.</p>
-  <div class="toolchain">Clang 20.1.8 (Fil-C 0.685 · filc-compiler fd041b9f77) · Qt 5.6.6 · x86_64 memory-safe build</div>
+  <h1>XD {MODULE_TITLE} Test Suite under {FILC}</h1>
+  <p class="sub">Every <code>tests/auto/{MODULE}</code> test built with the memory-safe {FILC} toolchain and run on its own. This report lists every skip and every failure with its exact reason. Logs from {run_span}.</p>
+  <div class="toolchain">{esc(toolchain_text)}</div>
+  <div class="controls"><button onclick="setAll(true)">Expand All</button><button onclick="setAll(false)">Collapse All</button></div>
 </header>
 
 <div class="stats">
@@ -293,16 +385,24 @@ footer {{ margin-top:48px; padding-top:16px; border-top:1px solid var(--line); c
   <span style="margin-left:auto">Tests with skips/failures are expanded; click any row to toggle.</span>
 </div>
 
+<!-- report-notes: begin -->{notes_html}<!-- report-notes: end -->
+
+<!-- report-results: begin -->
 {sections_html}
+<!-- report-results: end -->
+
+<!-- report-history: begin -->{history_html}<!-- report-history: end -->
 
 <footer>
-  Generated from per-test logs under <code>build/xd/logs</code> / <code>clean-run.log</code>. Skips are grouped by identical reason (×N) but every individual row is listed. Zero tests are blacklisted — the suite policy is fix-or-QSKIP, never blacklist.
+  Generated by <code>tools/qt/gen_report.py</code> from {tot_tests} per-test logs under <code>{esc(NET)}</code>. Skips are grouped by identical reason (×N) but every individual row is listed. The suite policy is fix-or-QSKIP, never blacklist.
 </footer>
 </div>
+<script>function setAll(o){{document.querySelectorAll('details').forEach(function(d){{d.open=o;}});}}</script>
+</body></html>
 '''
 
-# Output HTML path. Pass as argv[2]; defaults beside the CWD.
-out = sys.argv[2] if len(sys.argv) > 2 else "qt-network-report.html"
+# Output HTML path: the second argument; defaults beside the CWD.
+out = OUT_PATH
 open(out, "w").write(HTML)
 print(f"wrote {out}")
 print(f"tests={tot_tests} green={green_tests} pass={tot_pass} skip={tot_skip} fail={tot_fail} black={tot_black}")

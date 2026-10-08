@@ -58,6 +58,40 @@ AI-session.
   `git diff HEAD...token/codex` (or the matching log / range command
   for the job), not a comparison based on any other ref.
 
+## The index holds LF; a file wants CRLF only once checked out
+
+Git keeps every text file with LF line endings in its index. A file that
+must use CRLF in the working tree (a Windows console script) gets CRLF on
+checkout from a `.gitattributes` rule; that is the wanted state, not a mismatch
+to fix. CRLF never goes into the index: it makes no difference once checked
+out.
+
+- Give a repository a `.gitattributes` shaped like this, adapting the patterns
+  to its files:
+
+      # Detects text for everything, and checks its line endings out the
+      # platform's way (CRLF on Windows, LF on macOS and Linux).
+      * text=auto
+
+      # Console scripts keep the line endings their shell needs, while git
+      # still tracks them line by line, as text.
+      *.bat     text eol=crlf
+      *.cmd     text eol=crlf
+      *.sh      text eol=lf
+
+      # Files that are never text, even when their bytes look like it.
+      *.dll     binary
+      *.exe     binary
+      *.png     binary
+
+- When a file that a `.gitattributes` rule covers sits in the index with CRLF
+  (`git ls-files --eol` shows `i/crlf`), store it again with
+  `git add --renormalize <path>`; the checkout still gives CRLF where the rule
+  asks for it. That command stages, hence it follows "Never stage unless the
+  prompt asks for it" below.
+- A file whose working copy needs CRLF but that no rule covers gets a rule
+  (`*.<ext> text eol=crlf`), rather than a CRLF copy in the index.
+
 ## Never stage unless the prompt asks for it
 
 Leave every change you make unstaged (`git add` and any other command that
@@ -90,6 +124,11 @@ every time.
   the change and is also followed by a colon and a space. So the
   full shape of a subject reads either `<area>: <subject text>` or
   `<area>: <reason>: <subject text>`.
+- Write the message as a single line, the subject alone, with no body. A body
+  is allowed only when at least 6 of the 10 commits before it on HEAD's chain
+  carry one (`git log -10 --format=%b`), or when a prompt of the session asks
+  for a longer message and no later prompt took that back. What a body would
+  explain belongs in the code's comments and doc-comments.
 - End the subject line with a single full stop (`.`). The subject
   is a sentence that names the change, so it closes like one, and a
   consistent terminator keeps a truncated or concatenated log line
@@ -294,6 +333,50 @@ rebase, the committer date) on the host's defaults. Reproduce its effect WITHOUT
   `refs/original/` backup. Keep it LOCAL -- do not force-push a rewrite without the
   operator's explicit go-ahead.
 
+## Folding Limit
+
+This rule-set picks the commit each change folds into when a fold spreads
+changes over older commits, and keeps those folds out of commits older than a
+limit. It is on by default. A prompt of the session that says `smart fold`
+turns it off; a later prompt that says `safe fold` turns it on again, and the
+latest of the two wins.
+
+- The limit is the newest version tag on HEAD's chain (a tag whose name
+  matches the version-tag pattern under "After a history rewrite, move version
+  tags only"), unless the prompt history names another limit; then that one.
+- A change to a file folds into the commit that added the file, when that
+  commit is newer than the limit.
+- When the commit that added the file is the limit or older, the change folds
+  into the newest commit after the limit that changed what the change touches:
+  the same lines, else the same feature or symbol.
+- When no commit after the limit changed it either, the change goes into a new
+  commit, never into a commit at or below the limit.
+- While the rule-set is off, a change folds into the commit that added the
+  file, however old, or into the commit the prompt names.
+
+## A fold leaves every other commit's changes as they were
+
+A fold moves changes into the commits the folding rules pick, and every other
+commit it rewrites keeps applying exactly the changes it applied before. This
+holds whether or not the Folding Limit is on.
+
+- A folded change to lines that a commit newer than the fold target added
+  folds into that newer commit, never into the older target: with X older than
+  Y, and Y adding the lines, the change to those lines lands in Y even when the
+  prompt names X.
+- After the rewrite, compare each rewritten commit that was not a fold target
+  with its copy from before, `git cmp <old> <new>`; each must report no
+  differences. A difference means the fold changed what that commit applies:
+  move that part of the fold into it, as the bullet above says.
+- Also compare the new tip's tree with the old tip's (`git rev-parse
+  <old>^{tree}` against `git rev-parse <new>^{tree}`): a fold only moves
+  changes between commits, hence the two trees are identical, unless the same
+  prompt also asked for a change of its own. Run both checks after every fold,
+  and report their results.
+- The one exception is a change that fixes what such a commit applied: that
+  fix lands in that commit, never in the fold target, and its `git cmp` then
+  shows only that fix.
+
 ## Match a commit by its message — search from HEAD's parents, not all refs
 
 When you must locate a commit by its MESSAGE rather than its hash -- e.g. to
@@ -337,18 +420,46 @@ A rewrite (fold, amend, rebase, filter) gives each rewritten commit a new
 hash, and the tags on the old commits stay where they were. Treat the two
 kinds of tag differently:
 
-- **Version tags** (`1.0.4`, `v2.3`, `1.1.1zh`: names that are a version
-  number) name a release of the content. Re-point each to its rewritten
-  equivalent, found by message on HEAD's chain (`git tag -f <tag> <new-sha>`),
-  and drop one whose content was folded into another version.
-- **Marker tags** (`last`, `tmp`, `good`, `bad`, `backup-1`, `before-all`,
-  `prefold-*`, and any other name that is not a version) are the operator's
-  bookmarks: they record a point in history as it was, for example the known
-  good build before a rewrite. Never move, re-create, or delete one, even when
-  the commit it marks was just rewritten and the marker now sits on an
-  abandoned copy; that old copy is exactly what it is there to keep.
+- **Version tags** (`1.0.4`, `v2.3`, `1.1.1zh`, or a version number behind a
+  fixed word such as `upstream-0.686`: names that are a version number) name a
+  release of the content. Re-point each to its rewritten equivalent, found by
+  message on HEAD's chain (`git tag -f <tag> <new-sha>`), and drop one whose
+  content was folded into another version.
+- **Marker tags** (`new`, `old`, `last`, `tmp`, `good`, `bad`, `backup-1`,
+  `before-all`, `prefold-*`, and any other name that is not a version) are the
+  operator's bookmarks: they record a point in history as it was, for example
+  the known good build before a rewrite. Never move, re-create, or delete one,
+  even when the commit it marks was just rewritten and the marker now sits on an
+  abandoned copy; that old copy is exactly what it is there to keep. A name like
+  `new` or `old` says when it was set, not which version it is; hence it is a
+  marker too.
+- A script that rewrites history (a filter, a chain of `commit-tree` commits)
+  applies the same split: it picks the version tags by a name pattern (for
+  instance `^(v?[0-9]+(\.[0-9]+)+[a-z0-9]*|upstream-v?[0-9]+(\.[0-9]+)+)$`) and
+  never loops over every tag (`git tag`) moving them all.
 - Report which version tags moved (old and new hash). A marker tag left on a
   rewritten commit needs no report.
+- Push a moved version tag to the remote without asking once the commit it now
+  names is already on the remote's main branch (the one its `HEAD` names, such
+  as `master` or `main`): that history is published, and the tag only follows
+  it. Force-push those version tags by name, never every tag, and report each
+  one pushed with its old and new hash on the remote. While that commit is not
+  on the remote's main branch yet, the tag push waits for the operator's
+  go-ahead, together with the branch's own push.
+
+## Backup tags stay local
+
+A tag whose name starts with `backup` (`backup-1`, `backup-<branch>`, and the
+like) keeps a point of history on this machine only. Never push one to a
+remote, unless the operator names that tag (or asks for the backup tags) to be
+pushed.
+
+- Push tags by name (`git push <remote> refs/tags/<tag>`), never with
+  `--tags`, `--mirror` or a `refs/tags/*` refspec, which would carry the
+  backup tags along.
+- Before deleting a local branch the operator asked to remove, keep its tip as
+  a local `backup-<branch>` tag, unless a ref already names that commit and
+  the operator said none is needed.
 
 ## Fix pins
 

@@ -19,22 +19,23 @@ agent is done:
 Whichever happens first triggers the single pass; do not run it again for the
 other. In it, walk every comment you wrote or edited this run and re-check each
 one against every rule below: it sits on its own line above the code, starts
-upper-case, ends with a period, never trails at the end of a code line, names
-the module not the built artifact, exposes no prompt/task/provenance, uses
-doc-comment syntax rather than a plain `//` block when it documents a symbol,
-joins a cause to its effect with `hence`, never `so` (search the comments you
-touched for `so`), and -- on a header declaration whose symbol a source file
-defines -- is not present at all (that documentation lives on the definition
-in the source).
+upper-case, ends with a period, never trails at the end of a code line, wraps
+every code name in backticks when it is a plain comment (`//`, `/* */`, `#`; see
+"Wrap a code name in backticks"), names the module not the built artifact,
+exposes no prompt/task/provenance, uses doc-comment syntax rather than a plain
+`//` block when it documents a symbol, joins a cause to its effect with `hence`,
+never `so` (search the comments you touched for `so`), and -- on a header
+declaration whose symbol a source file defines -- is not present at all (that
+documentation lives on the definition in the source).
 
 This last pass is deliberate insurance. While writing, it is easy to (a) slip
 into the surrounding file's comment style -- which may itself break these rules,
-so it is never the authority for a comment you author -- or (b) treat comments as
-an afterthought behind the logic. Four slips in particular survive the inline
-attempt and are only reliably caught by this final sweep: a trailing comment, a
-provenance leak, a `so` where `hence` belongs, a plain `//` block where a symbol
-wants a doc-comment, and a comment left on a header declaration that a matching
-source file defines. Fix
+hence it is never the authority for a comment you author -- or (b) treat
+comments as an afterthought behind the logic. Six slips in particular survive
+the inline attempt and are only reliably caught by this final sweep: a trailing
+comment, a provenance leak, a `so` where `hence` belongs, a bare code name in a
+plain comment, a plain `//` block where a symbol wants a doc-comment, and a
+comment left on a header declaration that a matching source file defines. Fix
 ONLY the comments you authored or touched; never sweep a file's pre-existing
 comments (see the "do not sweep untouched" carve-outs below).
 
@@ -503,19 +504,30 @@ reject.
 
 ### Wrap a code name in backticks
 
-When a comment names something FROM THE CODE -- a function, method, class,
-type, field, variable, macro, enum value, constant, or namespaced symbol --
-put it in backticks so the reader (and doc tooling) sees it as code, not
-prose: write `parseHeader()`, `Cache::Miss`, `retryCount`, never a bare
-parseHeader() / Miss / retryCount. This holds in every comment form (`//`,
-`///`, `/* */`, `/*! */`, `/** */`), with or without a trailing `()`.
+In a plain comment, which is every comment that is NOT a doc-comment (`//`,
+`/* */`, `#`, and the like, inside a body or anywhere else), each name FROM
+THE CODE goes in backticks: a function, method, class, type, field, variable,
+macro, enum value, constant, data tag, or namespaced symbol. Write
+`parseHeader()`, `Cache::Miss`, `retryCount`, `tst_Widget::run(<tag>)`, never
+a bare parseHeader() / Miss / retryCount. No doc generator reads a plain
+comment, hence the backticks are the only thing that marks a name as code
+there, with or without a trailing `()`.
 
+- Decide by the comment's syntax alone: a `//` or `/* */` comment is plain,
+  whatever it sits above, and every code name in it gets backticks. Only
+  `///`, `/*!` and `/** */` are doc-comments.
+- A name that a section comment, a TRACE line, or a short aside mentions in
+  passing still counts, and the same holds for a name the comment shares with
+  the line below.
 - A plain English word that merely coincides with a symbol name stays
-  unquoted -- backtick the token only when you mean THE source identifier.
+  unquoted: backtick the token only when you mean THE source identifier.
 - Paths, URLs, and fenced code blocks keep their own formatting; this rule
   is about inline symbol names sitting in prose.
 - When you touch a comment that names a symbol bare, add the backticks in
   the same change.
+- In a doc-comment the opposite holds for the names the doc generator can
+  link: they stay bare (see "In a doc-comment, leave a name the doc generator
+  links bare"). That exception never reaches a plain comment.
 
 ### Comments go above the line, start upper-case, and end with a period
 
@@ -590,11 +602,12 @@ tail, reword it this way in the same change.
 
 ### Write `hence`, never `so`, to join a cause to its effect
 
-In every comment, doc-comment and project doc you write, a clause that follows
-from the one before it is joined with `hence`, never with `so`. This holds for
-EVERY such join, not only when justifying a choice: `X, so Y`, `X; so Y`,
-`X, so that Y` and a sentence starting `So` all count. `hence` marks the second
-part as the deliberate consequence; `so` reads as a loose, spoken aside.
+In every comment, doc-comment and project doc (a Markdown file or any other) you
+write, a clause that follows from the one before it is joined with `hence`,
+never with `so`. This holds for EVERY such join, not only when justifying a
+choice: `X, so Y`, `X; so Y`, `X, so that Y` and a sentence starting `So` all
+count. `hence` marks the second part as the deliberate consequence; `so` reads
+as a loose, spoken aside.
 
 - Consequence (`X, so Y`): write `X; hence Y` or `X, hence Y`.
 - Purpose (`do X so that Y`, `so Y can`): write `X; hence Y` as well, or
@@ -614,6 +627,83 @@ Right:
 Before ending a turn or committing, search every comment you wrote or edited
 for the word `so` (and `So`), and rewrite each hit that joins two clauses. It
 is the slip this rule exists for: the word comes naturally while drafting.
+
+### Keep a verb next to its object; put a condition first
+
+In every comment, doc-comment and Markdown doc (any `.md` file) you write, a
+clause reads subject, verb, object, with nothing wedged between the verb and
+its object (or between the subject and its verb). A condition or aside
+placed there, such as `without <x>`, `when <y>` or `on <z>`, makes the
+reader hold the verb through it, and the commas around it read as a pause
+that breaks the clause. Put the condition at the start of the sentence, or
+after the object when it is short.
+
+Wrong:
+
+    // A cache keeps, without a key, the last value it read.
+    // The loader builds without a manifest the default set.
+    // The parser, on a bad token, stops.
+
+Right:
+
+    // Without a key, a cache keeps the last value it read.
+    // The loader builds the default set without a manifest.
+    // On a bad token, the parser stops.
+
+- An aside that belongs to a noun (`a widget (such as <name>)`, `a store, such
+  as <name>,`) stays right after that noun; only the gap between a verb and its
+  object, or a subject and its verb, closes.
+- Adding a qualifier to an existing sentence is where this slips in: restructure
+  the sentence around the new condition instead of dropping it in place.
+- When you touch a comment that splits a verb from its object this way, rewrite
+  it in the same change.
+
+### Name what `both`, `all` or `each` counts, right beside it
+
+In every comment, doc-comment and Markdown doc (any `.md` file) you write,
+a counting word (`both`, `all`, `each`, `every`, `either`, `neither`,
+`none`) carries the noun it counts right before or right after it: `both
+variants`, `all platforms`, `each project`. A bare counting word leaves the
+reader to guess which set it counts, and once a sentence mentions two sets,
+the guess goes wrong.
+
+- `both` counts exactly two things. For three or more, name them with `all`
+  plus the noun (`all platforms`); swapping a bare `both` for a bare `all`
+  leaves the same guess.
+- When the noun was named just before, repeat it rather than leave the counting
+  word bare: `both variants` again, not `both`.
+- When you touch a comment with a bare counting word, add its noun in the same
+  change.
+
+Wrong:
+
+    # Builds both on <os-a> and <os-b>, one on <os-c>, where both would clash.
+
+Right:
+
+    # Builds both variants on <os-a> and <os-b>, and one variant on <os-c>,
+    # where both variants would clash.
+
+### In a comma-separated list, a comma only separates items
+
+In every comment, doc-comment and Markdown doc (any `.md` file) you write, once
+a sentence lists items with commas, each further comma reads as the next item.
+A reason or clause that belongs to one item never joins with another comma
+(`, where ...`, `, which ...`, `, since ...`): put it in parentheses right
+after that item, `(since <reason>)`, or give it a sentence of its own.
+
+Wrong:
+
+    # Ships <x> on <os-a> and <os-b>, <y> only on <os-c>, where <reason>.
+
+Right:
+
+    # Ships <x> on <os-a> and <os-b>, and <y> only on <os-c> (since <reason>).
+
+- When the list already sits inside parentheses, a second pair nests poorly:
+  close the first pair, then give the reason its own sentence.
+- When you touch a comment whose list carries such a comma clause, rewrite it
+  in the same change.
 
 ### Never leave a stub comment line of 17 characters or fewer
 
@@ -857,6 +947,22 @@ The exceptions:
 A `//` block sitting ABOVE a header declaration to document it is wrong
 twice: a comment living in a header, and a symbol doc written in non-doc
 syntax.
+
+### In a doc-comment, leave a name the doc generator links bare
+
+A doc-comment names a symbol of its own project without backticks; hence the
+language's default document generator (Doxygen for C and C++) turns the name
+into a link: write Widget::run() there, not `Widget::run()`, which the generator
+shows as plain code with no link.
+
+- Wrap a name in backticks inside a doc-comment only when it is a complicated
+  signature the generator cannot parse (a template argument list, a
+  function-pointer type, and the like), or when it belongs to another library,
+  whose symbols the generator cannot link anyway.
+- A plain `//` comment keeps the backtick rule ("Wrap a code name in
+  backticks"), since no generator reads it.
+- The forms that make Doxygen link a macro, a member, or an overloaded function
+  live in `lang/doxygen.md`.
 
 ## Repeated comments, multi-site fixes, and call-stack traces — see `comment-trace.md`
 

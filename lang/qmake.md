@@ -108,6 +108,15 @@ where the text ends up:
 
 - `$$cat(file, lines)` → the file's lines, each preserved as ONE value (spaces and
   tabs intact). `$$cat(file, blob)` → the whole content as a single value.
+- **`$$fromfile()`, `infile()` and `include()` add the file they read to
+  `QMAKE_INTERNAL_INCLUDED_FILES`**: the files the Makefile depends on, each
+  with an empty rule of its own. For a file the build writes itself (a scratch
+  record, a cache), drop it again inside a function with
+  `QMAKE_INTERNAL_INCLUDED_FILES -= <file>` plus
+  `export(QMAKE_INTERNAL_INCLUDED_FILES)`. Otherwise every qmake run makes the
+  Makefile depend on it, and nmake can read the empty rule of a file whose name
+  starts with a dot and holds two more (`.<a>.<b>.<c>:`) as an inference rule,
+  and stops with `U1092: too many names in rule`.
 - `$$replace(var, re, repl)` — regex substitution; supports `^`/`$`, `\s`, `\w`,
   capture backrefs `\\1`.
 - Handy replaces: `$$section(var, sep, first[, last])`, `$$split(var, sep)`,

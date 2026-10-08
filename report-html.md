@@ -76,6 +76,44 @@ legend is emitted whether or not a given part omits its `You said` line.
   choice, never a gap to paper over with a stretched or invented quote; `I did`
   and `Why` still carry the part.
 
+## Every part of the page collapses, and the buttons reach all of them
+
+Each section, card, and note block of a report is a `<details>` (a review
+window's notes too: `<details class="review" open>` with a `<summary>` title,
+per `report-review.md`), never a `<div>` with a heading. The page's Expand All
+and Collapse All buttons toggle every `<details>` on it, not only one class:
+
+    function setAll(o){document.querySelectorAll('details').forEach(function(d){d.open=o;});}
+
+A page that has none of these buttons yet gets them at the top, below the
+title and the legend; a generated page gets them from its generator (see the
+next section).
+
+## A report that a project's script generates keeps that script's layout
+
+When a project has a script that writes a kind of report (for a Qt test run,
+`tools/qt/gen_report.py`; see `platforms/qt.md`), run that script to write the
+page, and change the script when the page needs a change, never one generated
+page by hand.
+
+- Before deciding that no script writes a report, search for one:
+  `find -L ~/AGENT-tools -name '*.py'`, and the project's own `tools/`.
+- The script's layout and palette stand in for this file's Example and Colors
+  sections. The rules here govern the hand-written regions the script carries
+  over: the `You said`, `I did`, and `Why` lines, their legend, and the
+  collapsible note blocks.
+
+## A deviations report ends its list with `Solved Deviations`
+
+A report that lists deviations (where the work departed from the prompt) holds
+the open ones first, then a `Solved Deviations` section (a `<details>` like the
+rest) with each deviation that got fixed later, or that the report never
+listed and the work solved. Each card there keeps its `You said`, `I did` and
+`Why` lines and adds a `Solved` line (colored from the palette's `Static`
+entry, class `static`) saying what fixed it and the check that proves it. The
+full rule lives in `non-stop.md` ("A report that lists deviations keeps a
+`Solved Deviations` section").
+
 ## Where it goes
 
 - Write the report into the project's `todo/` directory by default, because

@@ -47,7 +47,9 @@ second report.
   and/or the prior session's label, closed by default), then write the new
   window's current status on top (newest first). That per-session snapshot is
   the ONLY place old status is retained; nothing is lost, and nothing accretes
-  from prompt to prompt within a window.
+  from prompt to prompt within a window. For a report that a script
+  generates, the script does this move (for `tools/qt/gen_report.py`, its
+  `--archive=<label>`; see `platforms/qt.md`).
 - Capture the discussion behind the CURRENT state so a reader who never saw the
   live replies still gets it: fold the relevant user prompt(s) and the agent's
   reply INTO the expandable the finding lives in, co-located and in order, same
@@ -56,6 +58,19 @@ second report.
   single card (a global-rule tweak, a whole-report instruction) goes in the
   section it most relates to, or a short "review notes" card. Quote faithfully;
   do not paraphrase detail away.
+- The "review notes" card is an expandable like every other part of the
+  report: `<details class="review" open><summary>Review notes (this
+  window)</summary> ... </details>`, open by default, and toggled by the page's
+  Expand All and Collapse All buttons together with the rest. Never a plain
+  `<div>` with an `<h3>` title, which no button can close. A card moved into a
+  collapsed `Previous status` block keeps this shape. In a report that a
+  script generates, the card sits in the hand-written region that script
+  carries over (see `report-html.md`, "A report that a project's script
+  generates keeps that script's layout").
+- A report that lists deviations keeps a `Solved Deviations` section after the
+  open ones, as `non-stop.md` says ("A report that lists deviations keeps a
+  `Solved Deviations` section"): a deviation solved later moves there with how
+  it was solved, and one the report never listed is added there once solved.
 - Record the negative conclusions, not only the wins. Anything surfaced as
   unfixable here, won't-fix, out-of-scope, blocked, deferred, or passing only
   with a caveat MUST land in the report as a first-class finding: the item, its

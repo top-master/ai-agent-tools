@@ -1,6 +1,6 @@
 # Platform: qt
 
-Lang-rules: cpp, qmake
+Lang-rules: cpp, qmake, doxygen
 
 Stack-specific addenda for Qt / C++ projects (qmake `.pro` builds,
 `QObject` test fixtures run through `QTest`). Load this file in
@@ -9,8 +9,9 @@ declares `platform: qt`. Everything below is *added to* the generic
 rules — nothing here replaces a generic rule.
 
 The `Lang-rules:` line above is binding: per `../AGENTS.md`, it makes
-`lang/cpp.md` and `lang/qmake.md` part of the active rule set — read and
-memorize both before writing any C++ or qmake-script here.
+`lang/cpp.md`, `lang/qmake.md` and `lang/doxygen.md` part of the active rule
+set: read and memorize all three before writing any C++, qmake-script, or
+doc-comment here.
 
 ## Qt vs XD detection
 
@@ -142,6 +143,23 @@ form, and it allocates nothing where a `QLatin1String` already suffices (compari
 - Leave pristine Qt code alone: only the fork's own added lines switch to `QLL`; do not
   sweep upstream `QStringLiteral`/`QLatin1String` uses in code the fork did not introduce.
 
+## XD's `Q_IF(cond)` and `Q_IF_X(cond, where, what)`
+
+XD's `qglobal.h` defines two asserts that also work as an `if`: in a debug
+build, a false `cond` prints the same message `Q_ASSERT(cond)` or
+`Q_ASSERT_X(cond, where, what)` would, and in every build (release included)
+the body runs only while `cond` holds. Hence a broken assumption is reported
+in debug, and is still harmless in release, where `Q_ASSERT` compiles away:
+
+    Q_IF_X(emitter != Q_NULLPTR, "Runner::post", "a result is posted once")
+    {
+        emitter->deleteLater();
+        emitter = Q_NULLPTR;
+    }
+
+`Q_IF(cond)` is the same without the location and message:
+`Q_IF(context->thread) { ... }`.
+
 ## `QObjectPrivate::get`-style private accessors: two overloads, const FIRST
 
 The Qt idiom for reaching a type's private object without making every consumer a
@@ -183,6 +201,68 @@ skips the stale access instead of dereferencing freed memory.
 - This is the memory-safe teardown path. Do not instead leave the guard
   non-null and trust destruction order to save you: it does not under
   threads, and a memory-safe compiler turns that race into a hard fault.
+
+## Hold an object another thread may delete in a `QSharedPointer`
+
+When code hands an object to another thread (moves it there, posts calls to
+it, or shares it), that thread may delete it, directly or through a
+`deleteLater()` its event loop then processes, while this side still holds it.
+A raw pointer kept across that handoff cannot tell whether the object still
+exists.
+
+- Hold such an object in a `QSharedPointer` (on XD, a `QRef` where one is
+  handed out), in every place that keeps it beyond the handoff; never in a raw
+  `T *`. A `QPointer` is not enough across threads either: another thread can
+  delete the object between the check for null and the use.
+- A pointer that this side drops at the handoff itself (it posts the last
+  call, posts the deletion, then sets the pointer to null) may stay raw: it is
+  never read after the other thread may delete the object. Guard that one
+  handoff with `Q_IF_X(<pointer> != Q_NULLPTR, ...)`, which asserts in a debug
+  build and still skips a second handoff in release.
+- Give a `QObject` that lives in another thread the deleter
+  `&QObject::deleteLater`, as in
+  `QSharedPointer<T>(new T, &QObject::deleteLater)`. Whichever thread drops
+  the last reference, the deletion then runs in the object's own thread.
+- Where that thread may have finished by then, or may run a nested event loop
+  that never returns (a posted `deleteLater()` waits for its own loop level),
+  make XD's `QSHAREDPOINTER_DELETER(T, ptr->dispose(<reason>))` the default
+  deleter of every `QSharedPointer<T>`, as `QThreadSlotable` does with its
+  `deleteSafe()`. Connect each signal that ends the object's use directly
+  (`Qt::DirectConnection`) to a slot that calls the same `dispose()` with its
+  own reason: the thread's `finished()` and `destroyed()`, and the
+  `destroyed()` of the object it serves (a thread that never starts, or
+  finished already, emits no `finished()` for it). `dispose()` decides under a
+  mutex of the object's own, never the thread's lock, and dereferences no
+  `QThread`, since the thread's controller may delete it once it finished. Of
+  the owner's call and the first end, the later one deletes:
+  - the owner's call deletes right away once the object's thread ended; before
+    that, it invokes a slot that calls `dispose()` again, with
+    `Qt::QueuedConnection` (a queued call runs at any loop level);
+  - an end deletes when the owner already let go (which covers a queued call a
+    finishing thread never runs), else it leaves the deletion to the owner's
+    call;
+  - the served object destroyed in the object's own thread leaves that thread
+    running, hence the owner's later call still queues; destroyed in another
+    thread, it counts as the thread's end, since Qt allows deleting an object
+    from another thread only once its own thread runs no more events.
+
+  A `QThread` cannot own such an object as its parent: Qt refuses a parent in
+  another thread.
+- On XD, a parent counts as one more strong reference of a child that a
+  `QSharedPointer` holds: `setParent()` adds to the child's strong count, and
+  the parent's deletion of its children drops that reference instead of
+  deleting the child. Hence the child's deleter runs once the last of the
+  parent and the `QSharedPointer`s lets go. The parent must live in the
+  child's thread (`setParent()` refuses a parent of another thread), and the
+  child then shows in the parent's `children()` and sends the parent
+  `QEvent::ChildAdded`.
+- Hand work off by posting it (a queued `QMetaObject::invokeMethod()`) before
+  dropping this side's reference: events posted to one object run in the order
+  they were posted, hence the posted call runs before the deletion it is
+  followed by.
+- Let the owners' references decide the object's end; the object does not
+  delete itself (no `deleteLater()` or `delete this` in its own slot) while
+  another holder may still use it.
 
 ## A getter of a `QPointer` member returns the `QPointer`, not its raw pointer
 
@@ -343,6 +423,28 @@ decoratee's, the receivers read slots the emitter never passed:
   `qExpect(arg)->Not->toBeNull()` after a bare `decor.<signal>()`) tests
   undefined behavior, and only passes natively by luck.
 
+## Lay a `connect()` call out by pairs, the connection type on its own line
+
+When a `QObject::connect()` (or `disconnect()`) call does not fit one line,
+break it between its pairs, never inside one: the sender and its signal share
+the first line, the receiver and its slot (or member) share the next, and a
+connection type, when the call passes one, sits on a line of its own. Each
+line starts under the first argument; hence a reader sees at a glance what
+connects to what, and whether the call is queued or direct.
+
+    QObject::connect(emitter, SIGNAL(ready(QString)),
+                     receiver, member,
+                     Qt::QueuedConnection);
+    QObject::connect(socket, &QAbstractSocket::disconnected,
+                     this, &Client::reconnect);
+
+- A call without a connection type whose two pairs fit within 80 columns
+  stays on one line.
+- A call that passes a connection type puts it on its own line, even when the
+  whole call would fit one.
+- This governs the calls the fork adds or edits; pristine upstream calls keep
+  their layout.
+
 ## Prefer `Q_D(Class)` / `Q_Q(Class)` over a bare `d_func()` / `q_func()`
 
 Inside a member function that needs its OWN private (or a private that needs
@@ -358,6 +460,61 @@ repeated `d_func()->...` at each use. The macro names the type, declares the
   `detachSharedRefCount()` above) over poking its private at all.
 - When you touch a member function that spells `d_func()`/`q_func()` inline
   for its own private, switch it to `Q_D`/`Q_Q` in the same change.
+
+## The user force-pushes XD after a history rewrite
+
+After a fold or another rewrite of XD's history, the user force-pushes it on
+their own. A reply, report, or `Still open` list never mentions that push.
+
+## Threading
+
+Rules for code that more than one thread runs.
+
+### QObject
+
+An object's thread affinity (the thread `QObject::thread()` names) is not the
+thread that runs a call on it; a call made from another thread touches the
+object's state from that other thread.
+
+- `setParent()` runs in whatever thread called `setParent()`, and it appends
+  to the new parent's `children()` list. If that is not the parent's thread
+  while the parent's thread is running, the append races with that thread's
+  own use of the list. Hence call `setParent()` from the parent's own thread,
+  or post the call into that thread (a queued `QMetaObject::invokeMethod()`).
+- `setParent()` also sends the parent `QEvent::ChildAdded` (and the old parent
+  `QEvent::ChildRemoved`) with `sendEvent()`, which a debug build asserts on
+  when it runs in another thread than the parent's. It sends neither event
+  while the child's `sendChildEvents` or the parent's `receiveChildEvents` is
+  off, which is why XD's `QThreadSlotable` turns off its own
+  `receiveChildEvents`.
+
+## Networking
+
+Rules for network code: the QtNetwork module, and the protocol servers and
+clients that test helpers implement on top of it.
+
+### IPv6 versus IPv4
+
+IPv6 differs from IPv4 only at the socket layer: the address family and the
+address form, which `QHostAddress`, `QTcpSocket`, `QUdpSocket` and
+`QTcpServer` already handle for both. Hence a feature that works over IPv4 is
+the same feature over IPv6, and its IPv6 side is part of it, never a separate
+piece of work.
+
+- When code supports a feature over IPv4, give it the IPv6 side in the same
+  change, without asking and without listing it as an open question. This
+  holds for a protocol's IPv6 form of a command that only carries an address
+  differently: an FTP server that answers PORT and PASV also answers EPRT and
+  EPSV, a SOCKS5 proxy that takes an IPv4 target also takes an IPv6 one, and a
+  DNS stand-in that serves A records also serves AAAA records.
+- Share the logic between both families: parse the address in its own form,
+  then hand it to the one path that connects, listens, or relays; never a
+  second copy of that path per family.
+- Bind and dial by the family the peer uses (for example, a data listener on
+  the control connection's own address), not by a fixed IPv4 loopback.
+- A behavior that one row of a test must lack on purpose (such as a server
+  without the IPv6 form of a command, which the test names) is a switch on
+  that one listener; every other listener keeps the full support.
 
 ## Testing
 
@@ -452,18 +609,40 @@ example only the ones an app's `QT +=` pulls in -- build only those subdirs. Not
 the count is large (QtCore's `corelib` alone is a few hundred `tst_*`), so a
 scoped, one-at-a-time build/run is normal for a slow toolchain like Fil-C.
 
-#### Baseline report from a run
+#### The module report comes from `tools/qt/gen_report.py`, never by hand
 
-After a run, `tools/qt/gen_report.py <tests-build-module-dir> [out.html]` (or
-`$QT_TESTS_NET` for the first argument) turns the per-test `clean-run.log` files
-into a baseline HTML report: it groups the `tst_*` results by category into
-collapsible `<details>` sections and lists every skip/fail reason (identical
-reasons collapsed as `xN`). So a run must drop a `clean-run.log` beside each test
-binary for the script to read. Treat that HTML as the STARTING point, not the
-finished report: once the script has run, dump the further detail INTO the file
-yourself -- which remaining failures are pre-existing environmental limits versus
-real regressions, what was verified, what stays skipped and why -- so the artifact
-becomes the full report rather than a bare pass/skip table.
+The report of a module's test run (such as `todo/network-report-full.html` for
+`tests/auto/network`) is written by `~/AGENT-tools/tools/qt/gen_report.py`:
+
+    python3 ~/AGENT-tools/tools/qt/gen_report.py todo/test-result/<module> todo/<module>-report-full.html <module> [--archive=<label>]
+
+It groups the `tst_*` results by category into collapsible sections and lists
+every skip and failure with its reason (identical reasons collapsed as `xN`),
+and it names the toolchain and build mode from the logs' `Config:` lines.
+
+- Cache each binary's full output as
+  `todo/test-result/<module>/<category>_<test folder>_<binary>.log`: the test
+  folder's path below the module, with `/` as `_` (`access_qftp_tst_qftp.log`,
+  `bearer_qnetworksession_test_tst_qnetworksession.log`). The script reads
+  those, or a `clean-run.log` beside each binary in the build tree, and keeps
+  the newest log of each binary. It skips every other name in that folder;
+  hence a rerun of single rows (`-functions`, a data tag) gets another name,
+  such as `qhostinfo_race_1.log`.
+- Run the script again after every run that changes a log, even of one
+  binary. Never write a test's totals, skips, or failures into the page by
+  hand: a hand-made list loses every skip reason and failing row.
+- Hand-written detail goes between `<!-- report-notes: begin -->` and
+  `<!-- report-notes: end -->`: which failures are environmental limits and
+  which are regressions, what was verified, what stays skipped and why, and
+  the review notes (with the `You said`, `I did`, `Why`, and `Solved` labels of
+  `report-html.md`, which the script styles). The script carries that region,
+  and the `report-history` region below the results, over to each new page.
+- When a new run replaces the current results (a new `report-start` window, or
+  a new sweep), pass `--archive=<label>` (such as `run of <date>, debug`):
+  the previous results then move into the history region as a collapsed
+  `Previous status - <label>` block, newest first.
+- A layout the page lacks (a new kind of section, a control) goes into the
+  script, never into one generated page.
 
 ### The per-test WATCHDOG is configurable — raise it, don't skip
 
@@ -640,12 +819,22 @@ NEVER hand-roll the compile -- no direct `qmake ... CONFIG+=memory_safe`, no
   `lib/` (`*.prl`, `*.la`, `*.pc`, whose `QMAKE_PRL_BUILD_DIR` then names the
   scratch dir); restore it afterwards with a `--qmake --no-build` run in the
   real build dir, using the same toolchain flags it was made with.
-- `build.sh` builds DEBUG by default, so every Fil-C binary it produces carries
-  `-g` and its panics SYMBOLIZE (see `lang/fil-c.md`). A hand-rolled
-  `qmake ... -O2` build silently drops `-g`, so its panic frames print as
-  `<somewhere>` and cannot be classified -- another reason the raw-qmake path is
-  banned. Run the resulting binary per `fil-c.md` (`LD_LIBRARY_PATH=<fil-c lib>
-  ./tst_foo -nocrashhandler`).
+- Trust `build.sh`'s mode flags: `--debug` always builds debug, `--release`
+  release, and `--release-debug` release with debug info, XD's own tree
+  included (each qmake call then gets the single-variant values of "Build debug
+  first" below, and a project whose Makefile was made for the other variant is
+  cleaned and made again). Do not check the Makefiles, the defines, or a
+  test's `Config:` line to confirm it, and do not add such a check to a
+  script. Without a flag, XD's tree builds the variants its configuration
+  names, which on Linux is release only (since both variants would get the
+  same library file name there). Hence always pass `--debug` (or `--release`
+  when the user asks for release), for every XD build, Fil-C or not: its
+  binaries then carry `-g` and check `Q_ASSERT`, and Fil-C panics symbolize
+  (see `lang/fil-c.md`). A hand-rolled `qmake ... -O2` build silently drops
+  `-g`, hence its panic frames print as `<somewhere>` and cannot be
+  classified, another reason the raw-qmake path is banned. Run the resulting
+  binary per `fil-c.md` (`LD_LIBRARY_PATH=<fil-c lib> ./tst_foo
+  -nocrashhandler`).
 
 ### Build filters
 
@@ -695,11 +884,10 @@ errors one config at a time.
   or changed assert on a debug build (the single-config form above), and say which
   config ran when reporting. The test's `Config:` line names the config of
   the QtCore it loaded ("release build" or "debug build").
-- In XD's own `build.sh --filter` build, `--debug` does NOT make a debug
-  build: qmake gets no `CONFIG+=$BH_MODE` there and an existing Makefile is
-  reused, so the libraries stay release. When a full debug rebuild is too
-  costly, recompile only the files holding the asserts with them forced on,
-  without touching the Makefile, then the same way back:
+- In XD's own build, `build.sh --debug` passes these values for you (see
+  "Build only through `build.sh`"). When a full debug rebuild is too costly,
+  recompile only the files holding the asserts with them forced on, without
+  touching the Makefile, then the same way back:
 
       touch <files>; make DEFINES="$(sed -n 's/^DEFINES *= //p' Makefile) -DQT_FORCE_ASSERTS"
       touch <files>; make
@@ -886,9 +1074,10 @@ hand-roll a function-local static (`static T &get() { static T t; return t; }`),
 and do NOT use a bare file-scope `static T t;`.
 
     Q_GLOBAL_STATIC(QVector<QSharedPointer<Foo> >, fooRegistry)
-    // the accessor returns a POINTER:
+    // On XD, the accessor returns a QRef:
     fooRegistry()->append(x);
-    const QVector<QSharedPointer<Foo> > snapshot = *fooRegistry();
+    QRef<QVector<QSharedPointer<Foo> > > registry = fooRegistry();
+    const QVector<QSharedPointer<Foo> > snapshot = *registry;
 
 Why:
 
@@ -904,10 +1093,21 @@ Why:
   file-static invites.
 - It is the established Qt idiom, so the code reads as first-party Qt.
 
-The accessor is a pointer: use `name()->member(...)` (or `*name()`). It is
-non-null throughout normal run time and only turns null once destroyed at
-shutdown; guard with `name.exists()` / `name.isDestroyed()` ONLY where access at
-shutdown is genuinely possible.
+What the accessor (`name()`, `name->`) returns depends on the Qt in use:
+
+- On XD, a `QRef` (a strong reference): it keeps the object alive while held,
+  even past the global's destruction at exit. Code that stores the result
+  keeps it as `QRef<Type > x = name();`, not as a raw pointer, and passes
+  `x.data()` where a `Type *` is needed. Code that targets a version before
+  5.6.6 (see `QT_VERSION_TARGET`) gets a `QPtr` instead, which also converts
+  to a raw pointer by itself.
+- On non-XD Qt, a raw `Type *`.
+
+Either way, use `name()->member(...)` (or `*name()`). The result is non-null
+throughout normal run time and only turns null at shutdown (on XD once the
+destruction begins, on non-XD Qt once it has completed); guard with
+`name.exists()` / `name.isDestroyed()` ONLY where access at shutdown is
+genuinely possible.
 
 ## Referencing a Qt module library — never open-code OR look up its name
 
@@ -1036,6 +1236,22 @@ is still, or no longer, compiled separately) and you get `multiple definition`
 symbols. The fix is to RE-RUN qmake so the Makefile is regenerated from the
 current includes, then build — never treat such a link error as a code bug before
 re-running qmake.
+
+## Name a `build-handler.sh` variant function shared part first, variant last
+
+When a `bh_` function in `tools/build-handler.sh` is a variant of another one
+(the same action in another mode or for another kind), its name starts with the
+whole name of the function it varies and ends with the variant word:
+`bh_<subject>_<action>_<variant>`. The shared part is what a reader searches
+and sorts by; hence each variant lists right next to the function it varies.
+
+- `bh_<framework>_build` and its static twin `bh_<framework>_build_static`,
+  never `bh_static_<framework>_build`.
+- The same for any other pair, such as `bh_<dependency>_build` and
+  `bh_<dependency>_build_static`, or `bh_<step>_run` and `bh_<step>_run_held`.
+- A function whose subject is the variant's own feature keeps that word in
+  front: `bh_<feature>_record` records the `<feature>` list, and is no variant
+  of some `bh_record`.
 
 ## Never edit a `.prf`, `.pri`, `.conf` or build script while that tree builds
 

@@ -23,6 +23,43 @@ follow the chain and hold every file in it active — a redirect you skip is a
 rule you broke. (This is the headline; the full memorize discipline — how to
 record, verify, and refresh — is below.)
 
+## A context summary is not memory: re-read the rule files after one
+
+The memorize discipline below lets you act from memory while a rule file's
+modified-time is unchanged. That shortcut assumes the memory still exists. A
+context compaction (the session goes on from a summary of its earlier turns,
+for instance "This session is being continued from a previous conversation")
+erases it: at best the summary keeps a few rules in shortened form, and
+acting on that shortened list is acting on rules you never memorized.
+
+- At the first turn after such a summary, before any other action, re-read
+  this file, the files in "Read now", the platform and OS addenda it loads,
+  and every rule file the summary shows the work used (`git.md` for any git
+  work, `lang/fil-c.md` for Fil-C, and so on), whatever their modified-time.
+  Then memorize them again as the discipline below says.
+- A summary's list of "standing rules", "constraints" or "rules" points at
+  the files; it never stands in for them. When such a line seems to settle a
+  question, check the question against the file.
+- In Claude Code a `SessionStart` hook (matcher `compact`, in
+  `~/.claude/settings.json`) repeats this reminder after every compaction;
+  the rule binds with or without it.
+
+## Re-check the governing section right before an action that is hard to undo
+
+Before a history rewrite (amend, fold, rebase, filter, a chain of
+`commit-tree` commits), a move or delete of refs (tags, branches,
+`update-ref`), a force-push, a reset that drops work, or a publish, open the
+rule file that governs it (`git.md`, plus the project's own rule file) and
+read that action's sections in the same turn, even when you believe you
+memorized them. Memory picks the section; the file decides what you do. This
+is a targeted re-check next to the memory, not a re-read in place of it.
+
+- A script or helper you write that performs such an action IS that action:
+  read the governing sections before writing it, and make it obey them. For
+  instance, a history-rewrite script moves version tags only and leaves
+  every marker tag where it is (`git.md`, "After a history rewrite, move
+  version tags only").
+
 ## Never reduce a prompt's scope to save effort
 
 Do exactly what the prompt asks, at the scope it asks for. You may
@@ -78,6 +115,33 @@ This rule exists because such reductions have shipped silently before;
 the user inspects results and will notice. Honesty about scope beats a
 green checkmark that does not hold up.
 
+## Effort level: same model, same care
+
+This rule-set keeps a harness's effort setting (such as Claude Code's
+`/effort`) from lowering either the model that does the work or the care it
+gets. The setting only shortens how long a reply runs; the session's model
+comes from the harness, and nothing in the effort level picks another one.
+
+- Subagents, workflows, and any other model an agent starts run on the
+  session's own model. Pass a smaller or older model (such as a `haiku` or
+  `sonnet` override on a task tool) only when the user names that model for
+  that work; a low effort level is not such a request.
+- When the user asks which model does the work, answer with the model name and
+  id the harness states in the session's own context, and say that the effort
+  level changed nothing about it. Do not guess one from the quality of the
+  replies.
+- When the replies at a low effort level fall short, say so as a lapse in care,
+  not as a model change, and fix the lapse.
+- Read the request in full, and act on its exact words: restore, change, or
+  commit only what it names (a request for "only what is needed" leaves out
+  what the user removed on purpose).
+- Re-read the rule files and the governing sections that an action needs, the
+  same as at the highest effort level.
+- Verify each change before reporting it: build, test, or compare, as the
+  change calls for.
+- Spend less on wording, not on checking: a short reply is fine, a skipped
+  check is not.
+
 ## Strict rule
 
 No matter how much time and effort the user's prompt takes, AI-agents are forbidden from pausing and stopping and waiting for the user's "continue" or "go ahead" or similar; no matter how much effort and time it takes; no matter how many files get affected; no matter that the work is mechanical, repetitive, and/or spread across dozens and/or hundreds of edit-sites. AI-agents are equally forbidden from inflating an effort estimate (saying things like "this is hours", "that is 70 sites", or "a big refactor") and from turning any such estimate into a reason to pause, to ask, or to seek confirmation of an approach the agent can decide on its own: choose the sensible approach and carry it to completion, reporting progress as you go without waiting for a reply. The only exception is when the user explicitly asks in the related prompt to be asked, and/or only if the user's prompt explicitly targets a limited range of git-commits while the actual changes affect more git-commits than the user's prompt targets.
@@ -96,6 +160,7 @@ as any other rules file (see the memorize discipline under the intent index),
 and re-read on the same staleness check.
 
 ~/AGENT-tools/waiter.md
+~/AGENT-tools/tools/memory-watcher.md
 ~/AGENT-tools/comment.md
 ~/AGENT-tools/comment-trace.md
 ~/AGENT-tools/non-stop.md
@@ -809,6 +874,28 @@ on its result, or to watch another running process, read
 not block the turn with a foreground poll; use the background-waiter
 pattern that file describes.
 
+## A long job that may run RAM short → see `tools/memory-watcher.md`
+
+Whenever a turn starts a long job that may run the machine short of RAM (a
+large build, a big test binary, a sweep of many tests), or starts again a job
+that Claude Code stopped for lack of memory, read
+`~/AGENT-tools/tools/memory-watcher.md` and run the job through
+`memory-watcher.sh` the way its "Running it from Claude Code" section says:
+detached, with one background waiter attached to the watcher's pid.
+
+`tools/memory-watcher.md` is already in the always-on `Read now` list. Its
+steps are pulled up here as a hard gate, since a job started as a plain
+background task is the one Claude Code stops when memory runs short:
+
+- Start the watcher detached (`setsid nohup ... &`), never as a background
+  task of its own; only the waiter is a background task.
+- Start it from the session's project folder, with this session's id as
+  `--id`; hence a paused job hands its prompt back to this session.
+- Before starting, list the paused jobs of earlier runs, then resume or end
+  each one, and tell the user which.
+- A job Claude Code stopped for lack of memory starts again only when the user
+  asks, and then through `memory-watcher.sh`.
+
 ## Redirect keywords: a trigger word loads a `~/AGENT-tools/<file>.md`
 
 A redirect is a keyword the prompt may contain that means "load a named
@@ -1441,7 +1528,9 @@ recur, and the full rules, examples, and carve-outs stay there.
   line.
 - Every code name in it -- a function, method, class, type, field, enum value,
   constant, or namespaced symbol -- is wrapped in backticks, never written bare
-  (`Widget::run()`, not Widget::run()).
+  (`Widget::run()`, not Widget::run()), unless it sits in a doc-comment and the
+  doc generator can link it: then it stays bare (see "In a doc-comment, leave a
+  name the doc generator links bare" in `comment.md`).
 - A comment that documents a symbol uses doc-comment syntax (`/*!`, `///`, or
   `/**`), never a plain `//` block; and a header carries NO such comment on a
   symbol a matching source file defines -- that documentation lives on the
@@ -1453,6 +1542,14 @@ recur, and the full rules, examples, and carve-outs stay there.
 
 When a comment you author or touch breaks any of these, fix it in the same
 change.
+
+## Writing or editing Markdown → see `lang/markdown.md`
+
+Whenever you write or edit Markdown (any `.md` file: a `README.md`, a doc, a
+report, or a rule file such as this one), read
+`~/AGENT-tools/lang/markdown.md` and follow every rule in it. This holds no
+matter what the file is for, and as much for one added line or table row as
+for a whole new file.
 
 ## Move logic for real — don't lie about extracting work
 

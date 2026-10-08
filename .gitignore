@@ -96,6 +96,7 @@ work
 *.obj                  # Windows object files
 *.so                   # Linux dynamic shared libraries
 *.so.*                 # Linux versioned shared libraries
+__pycache__/
 
 # ====================================================================
 # Frameworks & Toolchains

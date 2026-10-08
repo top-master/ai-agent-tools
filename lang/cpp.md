@@ -74,23 +74,65 @@ This governs the code you write or edit. The one exception is verbatim
 preservation: when `clean-room.md` says to keep a short method exactly as-is, do
 not reformat it; otherwise every body you author or touch gets its braces.
 
+## Wrapping a parameter list
+
+These rules lay out the parameter list of a function, method, or constructor
+whose declaration or definition runs past 75 columns, so that parameters that
+belong together (a receiver and its member, a buffer and its size, a name and
+its id) read as one unit. They govern the declarations and definitions you add
+or edit.
+
+- Wrap the list after a comma, each continuation line starting under the first
+  parameter, and keep related parameters on one line, which may then run to 80
+  columns. A pair that would pass 80 even so splits like any other parameters.
+  Break only between parameters, never inside one.
+
+      Widget(const QString &name, int id,
+             const QObject *receiver, const char *member);
+      bool Store::insertRecord(const QByteArray &key, qint64 version,
+                               const char *data, int size);
+
+- When the leading part (the return type and the qualified name up to the
+  opening parenthesis) is so long that a related pair no longer fits under the
+  first parameter within 80 columns, break right after the opening parenthesis
+  instead: every parameter line is indented two steps (8 spaces) past the start
+  of the declaration, and the related pairs still share a line.
+
+      DocumentRepository::DocumentRepository(
+              const QString &name, int id,
+              const QObject *receiver, const char *member)
+
 ## Constructor initializer lists: break past ~70 columns
 
 A member-initializer list that fits keeps to the constructor line:
 `Foo() : a(0), b(0) {}`. Once the line would run past ~70 columns, break the list
-onto its own lines -- one initializer per line, each led by a comma aligned under
-the colon, and the body on its own line:
+onto lines of its own, each led by its comma (the first by the colon), aligned
+under the colon one step past the constructor; the body's `{` and `}` then each
+sit on a line of their own:
 
     MyClass()
         : myField1(0)
         , myField2(0)
-    {}
+    {
+    }
+
+- The colon and every comma LEAD their line; never leave a comma trailing at the
+  end of the line before.
+- Initializers that belong together (the fields of one feature, a pointer and
+  its count, a set of flags) share one line, up to 80 columns, the same way the
+  parameter list keeps related parameters together; an unrelated one starts a
+  line of its own. A group that would pass 80 even so splits like any other.
+
+      Connection(QObject *parent)
+          : QObject(parent), socket(Q_NULLPTR), buffer(Q_NULLPTR)
+          , retries(0), retryDelay(0), retryLimit(3)
+          , name(QLL("default"))
+      {
+      }
 
 So `MyClass() : m_rateLimit(0), m_responseDelayMs(0), m_fixedSessionTicketKey(false) {}`
-(over 70 columns) becomes the four-line form above. The colon and every comma
-LEAD their line (never trail the previous one), the initializers are indented one
-step past the constructor, and the `{}` (or opening `{`) sits on its own line.
-This keeps a long list readable and makes each initializer a one-line diff.
+(over 70 columns) becomes the form above. This keeps a long list readable, and a
+changed group stays a one-line diff.
 
 ## Order matters for const: declare the const overload FIRST
 
@@ -165,6 +207,21 @@ Use it for every same-directory relative include; keep angle brackets
 (`<QtCore/...>`) for the headers you genuinely want found through the search
 paths.
 
+## Spell out `inline` on new inline code
+
+A function or method you add with its body at its declaration (inside a class
+or struct body, or in a header) carries the `inline` keyword, unless a
+force-inline macro such as Qt's `Q_ALWAYS_INLINE` already marks it. The
+standard makes a member defined in its class body inline without the keyword,
+yet some supported compilers mishandle such a definition when the keyword is
+missing; writing it out costs nothing.
+
+    inline bool isEmpty() const { return size() == 0; }
+
+- Exception: in a class or struct whose other in-body methods all leave
+  `inline` out, a new method leaves it out too, to match them.
+- This governs code you add; do not sweep existing definitions for it.
+
 ## Outline member definitions reach their own members through `this->`
 
 When a member function's body lives OUTSIDE the class body -- an out-of-line
@@ -237,3 +294,66 @@ compiler splits the token:
   reference gets both spaces -- `static_cast<const QString & >(x)`.
 - Leave pristine upstream code as it is; apply this to the lines the fork adds or
   edits, the same as the other spelling rules here.
+
+## Forward declaration
+
+A forward declaration lets a header name a type or a function without
+including the header that defines it. The rules below keep such a header
+building and linking in every translation unit, whether or not that unit also
+includes the full definition.
+
+### Never forward-declare an inline function that another header defines
+
+An inline function must be defined in every translation unit that uses it. A
+header that only declares `inline void destroyWidget(Widget *);`, while another
+header defines it, breaks that rule in each unit that sees the declaration
+alone:
+
+- The compiler warns that the function is used but never defined (GCC: "used
+  but never defined", Clang: `-Wundefined-inline`) and emits a call to an
+  outside symbol.
+- With optimization on, the unit that does see the definition inlines it and
+  keeps no standalone copy; hence the link fails with an undefined reference.
+  Without optimization it may link, by luck only.
+
+Declare such a function in the header as an ordinary (exported, where the
+library needs it) function instead, and define it once in a source file, where
+every type it needs is complete.
+
+### A template instantiated in a header emits its calls in every unit
+
+An explicit instantiation in a header (`template struct Holder<Widget>;`, or a
+macro that expands to one inside the library) builds the template's members in
+every translation unit that includes the header. Each function those members
+call must then be callable there: defined in that unit, or an ordinary function
+that some source file defines.
+
+- Writing `extern template` in the header everywhere, with the one explicit
+  instantiation in a single source file, links; but each unit that sees only a
+  declaration of an inline function the members call still warns that it is
+  never defined. It does not make the inline forward declaration above safe.
+- MSVC 2010 accepts `extern template` only as a nonstandard extension (warning
+  C4231), and it may build the inline members of a `dllimport` class to inline
+  them; hence code built with it relies on neither.
+
+### Delete a forward-declared type through a source-file function
+
+A `delete` on a type the unit only forward-declares compiles with a warning
+(`-Wdelete-incomplete`), and is undefined behavior when the type's destructor
+does any work. When a header must delete a type it only declares, it calls an
+ordinary function declared there and defined in a source file that includes the
+type's full definition. The header holds the declaration:
+
+    void destroyEngine(Engine *engine);
+
+and the source file the definition:
+
+    void destroyEngine(Engine *engine)
+    {
+        delete engine;
+    }
+
+- Route only that forward-declared type this way, for example through a full
+  specialization of the deleter template for it. A generic deleter keeps a plain
+  `delete ptr;`: whoever builds the owning object from a `new` already has the
+  complete type.

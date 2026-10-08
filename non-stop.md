@@ -226,6 +226,11 @@ The open questions and/or deferred decisions of that report go under a
 `Still open` heading. Every later end-of-work reply ends with that `Still open`
 list again, until the user has answered each item:
 
+- Number the items (`1.`, `2.`, ...); hence the user can answer one by its
+  number.
+- When the reply asks the user a question outside the list (above it), the
+  list's last item is `Answer above question.` A question that is itself one of
+  the list's items needs no such item.
 - Drop an item once a user reply answers, decides, or dismisses it. Keep the
   rest word for word, so the user can match them to the earlier list.
 - Add a new run's open items to the same list; never start a second one.
@@ -247,6 +252,29 @@ note like every other note while the window is open, then fold it in when
 instead of scattering conclusions across replies. The `report-review.md`
 rules still govern how it lands (additive, in place, co-located with the
 finding it concerns, absolute path printed).
+
+## A report that lists deviations keeps a `Solved Deviations` section
+
+A deviation is a place where the work did not do what the prompt asked, or did
+it only in part (a substituted approach, a skip, a known shortfall, a claim
+that later proved wrong). An HTML report that lists deviations ends that list
+with a `Solved Deviations` section; hence a reader sees both what is still off
+and what was off and got fixed. `report-review.md` and `report-html.md` state
+the same rule from their side; keep the three files in step.
+
+- When later work solves a listed deviation, move its card from the open list
+  into `Solved Deviations`. Keep its `You said`, `I did` and `Why` lines as they
+  were, and add a `Solved` line: what fixed it, and the check that proves it
+  (the test run, the commit, the log line).
+- A deviation the report never listed, which the work hit and then solved,
+  gets its own card in `Solved Deviations` too, with the same lines; one still
+  open joins the open list.
+- Move a card only after checking that the fix holds now (re-run the test, or
+  re-read the code); a card whose fix is only believed stays in the open list,
+  with that belief stated.
+- A deviation that is a false claim of the report is solved by correcting the
+  claim: the card moves with a `Solved` line that names the false statement
+  and the true one.
 
 ## `report-new` -- the closing report starts a FRESH file
 
