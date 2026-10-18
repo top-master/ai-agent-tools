@@ -76,6 +76,21 @@ unrelated module the fix merely touches or uses — and `feature-or-type` names
 the part that was wrong, not the fix you added. Naming a blameless module, or
 naming your own fix as if it were the defect, makes the `TRACE` a lie.
 
+Name the `feature-or-type` as the concept a reader knows, in plain words, not
+as the exact class that one of the sites happens to sit in:
+
+- Leave out what the module name already says: under `TRACE/<module>`, a class
+  prefix that repeats the module (the module's own name glued to the front of
+  each of its class names) adds nothing.
+- Leave out implementation details of the name: a `Impl`, `Private`, `_p` or
+  `Base` part, and whether a site sits in the abstract class or in one of its
+  implementations. The feature is the same either way.
+- Join a coined two-word concept with a hyphen, as `comment.md` asks (an
+  `<object>-<role>` pair such as `request-queue`, `cache-entry`, or
+  `socket-buffer`).
+- A class name stays when the class itself is the feature, and no plainer word
+  names it.
+
 When the code has no module name of its own, concat the related module with
 what the project is for that module, as `related-module/project-kind`. For
 example, the dbus command-line tools are not a module themselves, they are the

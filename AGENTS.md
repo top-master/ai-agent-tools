@@ -392,6 +392,31 @@ the `.md` body.
   body, this one strips the request's time-and-blame framing out of
   it. Both leave a rule that reads as a timeless instruction.
 
+## "I think" asks you to check the stated points
+
+When the user states a belief with "I think", check each point it states
+before you act on it or answer, with the evidence that settles that point, and
+report what the check shows, with that evidence (the commands, the lines, the
+run, or the rule that settles it).
+
+- Check only the points the belief states. A belief about how code behaves
+  (a memory order, a race, what a call returns) is settled by the code, the
+  rules it follows, and a run; it needs no change history and no diff.
+- A point about the past (how something worked before, what a change did,
+  whether a part was there already) is settled by the change history:
+  compare that history with the current in-place changes, the working tree.
+  - With no ref named, take the state the work started from: the pushed branch
+    the local one tracks (for example `git diff <remote>/<branch> HEAD`, plus
+    the working tree's own changes), or the commits before the change in
+    question.
+  - When the user names a ref or a commit ("I think at <remote>/<branch>"),
+    compare exactly that one with the working tree, or with the other commit
+    they name.
+- Describe the code as the working tree has it. When an older state (HEAD, a
+  ref) is cited, label it as that older state, never as the current code.
+- State the outcome either way: the belief holds, holds only in part, or does
+  not hold, and act on the outcome, not on the belief.
+
 ## A quoted hunk is an error location, committed or not
 
 When the user pastes a diff hunk (or quotes lines of code) as something they
@@ -1636,6 +1661,30 @@ behind an affix" anti-pattern, and it is not allowed.
 Exempt are only the throwaway names a tight scope makes self-evident: a
 loop counter `i`, the `x` in `x => x.id`, where a longer name adds
 nothing. Anything that outlives a line or two earns a real name.
+
+## A member's name leaves out its class's and namespace's name
+
+A member (a field, a method, a nested type, an enum value) is always read
+through its owner: `<object>.<member>`, `<Class>::<member>`, or inside the
+owner's own code. Hence the owner's name, or a word that only restates it, is
+already there, and repeating it in the member's name only makes the name
+longer.
+
+- Name the member for what it is or does within the owner: a `Timer` class's
+  interval is `interval`, not `timerInterval`; a `Session`'s id is `id`, not
+  `sessionId`; a `Cache`'s `clear()` is not `clearCache()`.
+- The same holds for a word that names the owner's kind rather than its exact
+  name: in a widget, a field is not `widgetBounds`, and in a document, not
+  `documentPages`.
+- A namespace's members follow the same rule: in a `Parser` namespace, a
+  function is `parse()` or `readHeader()`, not `parserReadHeader()`.
+- Keep a word that tells the member apart from another member of the same owner
+  (`readTimer` next to `writeTimer`), and a name that a platform or a
+  framework fixes (an override, a signal or slot an API names, a
+  serialized key).
+- When you touch a member whose name repeats its owner's, rename it in the
+  same change, unless the name is public API that other code already uses;
+  then ask before renaming.
 
 ## Based on `$platformType`, also load `~/AGENT-tools/platforms/$platformType.md`
 

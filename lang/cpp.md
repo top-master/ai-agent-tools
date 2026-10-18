@@ -74,6 +74,28 @@ This governs the code you write or edit. The one exception is verbatim
 preservation: when `clean-room.md` says to keep a short method exactly as-is, do
 not reformat it; otherwise every body you author or touch gets its braces.
 
+## A multi-line condition closes with `) {` on a line of its own
+
+A C++ condition (of an `if`, `while`, or `for`) that does not fit one line
+breaks operator-first, 4 spaces per nesting level, as the shared rule "Break a
+long condition operator-first" says, with one exception: the condition's outer
+`)` always closes on a line of its own, at the column of the `if`, and the
+body's `{` follows it on that same line.
+
+    if (cache.excludes(ReadyFlag)
+        && ! Loader::load()
+    ) {
+        return result;
+    }
+
+- The `)` on its own line already sets the body apart from the condition's last
+  operand line; hence a `{` on a further line of its own adds nothing, and is
+  left out.
+- A nested group inside the condition keeps the shared rule's two closing
+  forms.
+- This governs the conditions you add or edit; pristine upstream code keeps its
+  layout.
+
 ## Wrapping a parameter list
 
 These rules lay out the parameter list of a function, method, or constructor
@@ -222,6 +244,26 @@ missing; writing it out costs nothing.
   `inline` out, a new method leaves it out too, to match them.
 - This governs code you add; do not sweep existing definitions for it.
 
+## Inline only a short body: 5 lines, calling at most 5 out-of-line functions
+
+A function you make inline (with `inline`, a force-inline macro such as
+`Q_ALWAYS_INLINE`, or a body in its class) has at most 5 lines between its
+braces, and those lines call at most 5 out-of-line functions; anything longer is
+defined in its source file. Each call site gets its own copy of an inline body;
+hence a longer one only grows the code that calls it.
+
+- Count the lines of the body itself, not its braces, nor a blank or comment
+  line in it.
+- An out-of-line function is one that is not inline itself: a function a source
+  file defines, a virtual call, or a destructor of that kind. An inline helper
+  the body calls counts with the out-of-line calls of its own body.
+- A body that would pass either limit stays out-of-line, even when every other
+  method of its class is inline.
+- An inline definition in a header that sits outside its class body goes
+  between `#ifndef Q_MOC_RUN` and `#endif // Q_MOC_RUN`, which moc predefines
+  (never `QT_MOC_RUN`, which nothing defines); hence moc, which only needs the
+  declarations, skips the bodies.
+
 ## Outline member definitions reach their own members through `this->`
 
 When a member function's body lives OUTSIDE the class body -- an out-of-line
@@ -249,6 +291,33 @@ also the very discipline a template member REQUIRES (a member reached through a
 dependent base is only found via `this->`), so writing it on every outline body
 keeps one uniform habit that never trips that rule. Inside the class body itself
 the members are already in scope, so the bare name stays there.
+
+## Reach a base class's members through `this->` or `super::`
+
+These rules make every use of a base class's members visible as one, in the
+classes and code you add: a reader tells a base member from a free function, a
+global, or the class's own member at a glance.
+
+- Give each new class that has a base a private `typedef <Base> super;`, the
+  first declaration of its body: before any `friend` declaration, the order
+  most of the existing classes keep. A class with several bases names its main
+  one. The platform rules may place it after a macro that must open the class
+  (see the platform file).
+- The two prefix rules below (`this->` and `super::`) apply to code in a
+  header, and to every member of a class whose base is a template (such as a
+  `QHash<...>`), wherever that member is defined. Elsewhere a base member keeps
+  its bare name, and only a call to a base version the class hides names it as
+  `super::<member>`.
+- Reach a non-static member of the base through `this->`
+  (`this->find(key)`, `this->m_flags`). When the class hides that member with
+  one of its own name, name the base one as `super::<member>`, never with
+  `this->` in front: `super::` already says where the member comes from.
+- Reach a static member of the base through `super::` (`super::connect(...)`),
+  and so a type the base declares as well (a nested class, a typedef such as
+  `super::iterator`), which is never reached through `this->`; in a template,
+  write `typename super::<type>` where the type depends on a template argument.
+- Code that names the base class outright for its own sake (a cast, a base
+  constructor in an initializer list) keeps the class name.
 
 ## A named reference declaration keeps a space before the name (`Type & name`)
 
@@ -294,6 +363,167 @@ compiler splits the token:
   reference gets both spaces -- `static_cast<const QString & >(x)`.
 - Leave pristine upstream code as it is; apply this to the lines the fork adds or
   edits, the same as the other spelling rules here.
+
+## Threading
+
+Rules for C++ that more than one thread runs.
+
+### Atomics
+
+Rules for atomic variables (`std::atomic`, Qt's `QAtomicInteger` and
+`QAtomicPointer`, and classes built on them) and the memory order of each
+access.
+
+#### Acquire and release order other data; a relaxed atomic orders nothing
+
+A memory order says which other reads and writes of the same thread may move
+across an atomic access, by the compiler or by the CPU:
+
+- A release write (`memory_order_release`, Qt's `storeRelease()`) keeps every
+  read and write above it above it: it is the last thing the thread did. What
+  comes after it may still move up.
+- An acquire read (`memory_order_acquire`, Qt's `loadAcquire()`) keeps every
+  read and write below it below it: it is the first thing the thread does
+  next. What came before it may still move down.
+- An ordered read-modify-write (`memory_order_acq_rel`, Qt's
+  `testAndSetOrdered()` and `fetchAndAddOrdered()`) keeps both directions. A
+  load cannot release, since a read has nothing of its own to publish; hence
+  there is no ordered load to reach for.
+
+
+The two halves work only as a pair. Thread A writes its data and then sets a
+flag with release; thread B tests the flag with acquire and sees it set; from
+then on, B sees everything A wrote before the flag (A's release
+synchronizes-with B's acquire). An acquire read of a value that the writer set
+with relaxed order promises nothing about the writer's other data, and a
+release write that every reader tests with relaxed order publishes nothing.
+
+Testing a relaxed flag in an `if` is not a substitute for acquire:
+
+- Writes are safe: a CPU never makes a write it ran ahead of a branch visible
+  to other threads, and throws the work away when the guess was wrong (a
+  control dependency).
+- Reads are not: the CPU (an ARM core in particular) may run the reads after
+  the `if` before the flag's load completes, guessing that the branch is
+  taken. When the flag turns out set, the guess was right, nothing is thrown
+  away, and those reads keep the values they got before the flag arrived,
+  which may be the data's old values. The compiler may also lift such a read
+  above the test, for instance to keep a value in a register.
+
+Hence a stale read takes all three of these conditions: another thread wrote
+some data, that thread then set the atomic, and this thread reads that data
+after it tested the atomic. A flag that only its own thread uses, or one whose
+test is the whole answer (a setting that is on or off, with nothing read
+afterwards that another thread wrote along with it), has nothing to read stale.
+
+"After the test" means everything this thread runs from then on, not only the
+lines right below the access. The atomic's value, or a decision taken on it,
+travels with the call stack:
+
+- a function that returns the result (a getter such as `isReady()`, or a
+  `bool` that says whether this call won a race) hands it to its caller, and
+  the caller's code after the call counts as after the test;
+- so does every caller further up that acts on it, and every function those
+  callers go on to call;
+- hence a function whose callers are not all known (a public or exported one)
+  cannot show that nothing after its test reads data of other threads, and
+  counts as reading it.
+
+A relaxed atomic is still not a plain variable. It orders nothing around it,
+yet:
+
+- a read never sees half of one write and half of another;
+- two threads using it at once is defined behavior, while for a plain variable
+  it is undefined, and the compiler may assume it never happens;
+- every access is a real one: a loop that tests it re-reads it each time, while
+  a plain variable may be kept in a register forever;
+- a read-modify-write (a compare-and-swap, a fetch-and-or) is indivisible: two
+  threads that set different bits at once keep both, while a plain `x |= bit`
+  can lose one;
+- all threads agree on one order of the changes to that variable, and none sees
+  it go back to an older value after a newer one.
+
+Sequential consistency (`memory_order_seq_cst`) adds one thing acquire and
+release lack: it keeps a write from moving after a later read of a different
+variable. Only the pattern of two threads each writing one atomic and then
+reading the other one needs it. Changes to a single atomic variable already
+fall into one order every thread agrees on.
+
+A class or library that hands out an atomic cannot know what other threads
+write along with it, nor what its callers read after testing it. Seen from
+inside the class, each of the three stale-read conditions above has to be
+taken as true:
+
+1. Another thread wrote some data: the class cannot rule that out, since it
+   does not see the other threads.
+2. That thread then set the atomic: a caller that tests the atomic is asking
+   about a change it did not make itself, else it would already know the
+   answer.
+3. This thread reads that data after the test: the caller's code after the
+   test may read anything, the other thread's data included.
+
+Where the design itself rules that out, because no other thread can touch
+anything this thread reads after the test, along the whole call stack (the
+data belongs to this thread alone, or only this thread ever uses the atomic),
+relaxed order is enough there, and that call site may use the relaxed
+accessors, such as XD's `QAtomicFlags::includesLax()` and `excludesLax()`.
+
+Hence:
+
+- Make its default accessors ordered: acquire reads, and release or ordered
+  writes, as a pair.
+- Offer the relaxed accesses as a separate, named opt-in, never as the default.
+- Use the relaxed form only at a call site that knows the atomic guards no
+  other data: only its own thread uses it, or nothing this thread reads after
+  the test, in that function or in any caller it returns the result to, was
+  written by another thread along with it.
+- Never mix halves to publish data: an acquire read with a relaxed write (or
+  the reverse) looks safe, and is not.
+
+The smallest correct pair, with `std::atomic<bool> ready`:
+
+    // Thread A publishes `result`.
+    result = compute();
+    ready.store(true, std::memory_order_release);
+
+    // Thread B reads it only after it saw `ready`.
+    if (ready.load(std::memory_order_acquire)) {
+        use(result);
+    }
+
+#### An access that something else already orders may be relaxed
+
+When another mechanism already makes the reading access run after the write,
+the atomic's own order adds nothing, no matter how short the gap between the
+two accesses (even a nanosecond). Relaxed order is then enough. Examples of
+such a mechanism:
+
+- a timer the writer armed, whose event holds the read: Qt starts a timer, and
+  delivers its events, only in its object's own thread; hence the write and
+  the read run in one thread, in that order;
+- an event or a queued call the writer posted, whose handler holds the read:
+  the event queue's mutex orders the hand-off;
+- a thread the writer starts after the write, which then reads it: starting a
+  thread orders everything before the start.
+
+The exception is an atomic that guards other data that other threads change
+outside that mechanism: such data keeps ordered access, by the rules above.
+
+#### A class meant for threading keeps ordered atomics
+
+A class whose job is threading (a thread class, a worker or task base, a
+scheduler, anything that hands work or objects between threads) keeps ordered
+access on its atomics, even where its own code would get by with relaxed
+order. Such a class is a base for subclasses, which:
+
+- override its virtual methods, and run their own code in the steps that the
+  base's atomics order (before a flag is set, or after it is tested);
+- read and write their own members there, which the base cannot see;
+- rely on the base being thread-safe, as its purpose promises.
+
+Hence the base cannot show that nothing after its tests reads data of other
+threads: that code belongs to subclasses not yet written. Relaxed order stays
+for classes that are not about threading, where the rules above allow it.
 
 ## Forward declaration
 

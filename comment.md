@@ -684,6 +684,37 @@ Right:
     # Builds both variants on <os-a> and <os-b>, and one variant on <os-c>,
     # where both variants would clash.
 
+### Introduce a term before any sentence leans on it
+
+In every comment, doc-comment and Markdown doc (any `.md` file) you write, a
+term, a naming pattern or a group of symbols is first introduced, and only
+then used: the sentence that says what it is comes before every sentence that
+relies on it, including a warning or a note further up the same comment. A
+reader who meets "the methods without a suffix" or "the second form" before
+learning which suffix or which forms has to guess, and has to read the comment
+twice.
+
+- Open with what the reader needs in order to follow the rest: the pattern
+  itself, such as "each method comes in two forms, a plain one and a twin
+  whose name ends in `<Suffix>`", then what each form does.
+- Never define a group by what it lacks before the reader knows what the others
+  have ("the methods without a `<suffix>`"); name both groups first.
+- When an existing paragraph already refers to the term, move the introducing
+  paragraph above it, rather than repeating the definition there.
+- When you touch a comment that uses a term before introducing it, reorder it
+  in the same change.
+
+Wrong:
+
+    // The calls without a prefix run at once. The `defer` calls wait for the
+    // next idle tick.
+
+Right:
+
+    // Each call comes in two forms: a plain one, such as `run()`, and a twin
+    // whose name starts with `defer`, such as `deferRun()`. The plain form
+    // runs at once; the `defer` form waits for the next idle tick.
+
 ### In a comma-separated list, a comma only separates items
 
 In every comment, doc-comment and Markdown doc (any `.md` file) you write, once
@@ -832,6 +863,34 @@ grepping for assignments.
   comment to relocating it when the source already explains the
   mechanism (e.g. a `TRACE/` block at the behaviour's real site).
 
+## Threading
+
+Rules for comments on code that more than one thread runs.
+
+### Name the atomic that syncs memory-order, and say `memory-order`
+
+A comment that explains which access orders which other memory names the
+atomic by its real field name, and writes `memory-order`, never a bare
+`order`:
+
+- Name the field the threads share (`m_state`, `refCount`, `pending`), never a
+  local copy of its value (`count`, `tmp`, `value`): the copy is one thread's
+  snapshot, and orders nothing.
+- Write `memory-order`; a bare `order` reads as the order of steps, of items,
+  or of calls, which is a different thing.
+- Say what the access does with a verb that names it: "`<field>` syncs
+  memory-order" (or "releases" for the writer and "acquires" for the reader),
+  not "the `<copy>` carries the order".
+
+Wrong:
+
+    // The value carries the order, hence the flag read below is seen.
+
+Right:
+
+    // `m_state` syncs memory-order: its release write publishes the flag,
+    // and this acquire read sees it.
+
 ## Mappings
 
 A mapping pairs a wording to avoid in comments and doc comments with the
@@ -843,6 +902,13 @@ row here, not a new section.
 | Avoid | Use | Why |
 |---|---|---|
 | `as with` | `just like` | Reads as a plain comparison. |
+| `<term>, that is <other term>,` (or `i.e.`) \
+| `<term> and/or <other term>` (as in `lax and/or relaxed memory-order`) \
+| Names both terms for the one idea, with no aside to hold. |
+| `however <adjective>` meaning "no matter how" (`however small`) \
+| `no matter how <adjective>` (`no matter how small`) \
+| `however` reads as a contrast; write it only where "so far so good, but" \
+  fits in its place. |
 
 - Match the `Avoid` phrase as a phrase, in any letter-casing, and keep the
   rest of the sentence as it is; reword further only when the swap breaks the

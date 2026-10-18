@@ -160,6 +160,129 @@ in debug, and is still harmless in release, where `Q_ASSERT` compiles away:
 `Q_IF(cond)` is the same without the location and message:
 `Q_IF(context->thread) { ... }`.
 
+## XD's `QAtomicFlags`
+
+`QAtomicFlags<FlagType, IntType = int>` (`qatomicflags.h`) treats one atomic
+integer as a set of flags, each an enum value of `FlagType`; hence one word
+holds many atomic booleans. `QBasicAtomicFlags` is the same without a
+constructor, for a static (`Q_BASIC_ATOMIC_FLAGS(0)`). `QAtomicFlagsLax` and
+`QBasicAtomicFlagsLax` (`qatomicflagslax.h`) are their copies with the
+memory-order default turned around (see "Use the `Lax` methods only where the
+caller knows a flag guards nothing"). `qglobal.h` reaches `qatomicflags.h`
+through `QSharedPointer`; hence include `qatomicflagslax.h` only in a file that
+uses those copies.
+
+### Check a cleared flag with `excludes()`, never `!includes()`
+
+Write `flags.excludes(Flag)`, not `!flags.includes(Flag)`: `excludes()` is the
+check for a flag that is not set (for a value of several bits, not all of them
+set), and reads as what the code asks. The same holds for `excludesLax()`
+against `!includesLax()`.
+
+### Which method does what
+
+- `includes()` and `excludes()` check a flag; `toInt()` gives the whole word.
+- `append()` sets a flag and `remove()` clears it, both lock-free; each returns
+  whether this call changed it, hence it tells the one thread that won a race
+  to flip it. `setIf(condition, Flag)` is `append()` or `remove()` by
+  `condition`.
+- `replace(before, after)` clears the `before` bits and sets the `after` bits
+  in one atomic step.
+- These methods synchronize with other threads. `append()`, `remove()`,
+  `setIf()` and `replace()` use ordered (acquire and release) order: what the
+  thread wrote before the call reaches every thread that then sees the change
+  with `includes()`, and what it does after the call stays after it.
+  `includes()`, `excludes()` and `toInt()` read with acquire order.
+- Each has a `Lax` twin (`includesLax()`, `appendLax()`, and so on) that does
+  the same with relaxed order: still atomic, and still telling the one thread
+  that won the race, but it orders no other read or write.
+- `storeUnsafe()` writes the raw word with no regard for other threads; use it
+  only to initialize.
+- A flag is never zero: zero means no flag is set, and the checks do not
+  support it.
+- Only `append()` and `remove()` (and their `Lax` twins) are safe without a
+  mutex for a decision that has to see another thread's latest write; any
+  other check-then-act sequence either works with what a relaxed read may
+  miss, or holds a mutex.
+
+### Use the `Lax` methods only where the caller knows a flag guards nothing
+
+The plain methods are the default, since a class that holds a flag cannot know
+what other threads write along with it. Switch a call site to the `Lax` twins
+only when that site knows the flag orders no other data, for example:
+
+- only its own thread sets and reads the flag;
+- the flag is the whole change (a setting that is on or off), and the code
+  that tests it reads nothing that another thread wrote along with it.
+
+The `Lax` twins then let the compiler and the CPU skip the ordering (fewer
+barriers on ARM; on x86 the same instructions, and only the compiler gains).
+
+When every use of one flag word qualifies (a class's own state, used by its
+own thread only, or state that a mutex already guards), declare it as
+`QAtomicFlagsLax` (or `QBasicAtomicFlagsLax` for a static) instead: there the
+plain methods are the relaxed ones, and the ordered ones carry a `Sync`
+suffix; hence the calls need no `Lax` suffix each.
+Never mix the two forms on one flag to publish data: an acquire read pairs
+only with a release write, hence a plain `includes()` of a flag that the
+writer set with `appendLax()` still promises nothing about the writer's other
+data.
+
+### Mark a one-time job in progress before its work starts
+
+A job that one thread runs while the others wait for it (a lazy setup, a cache
+filled once) takes two flags: an in-progress flag (`RunningFlag` below) and a
+done flag (`DoneFlag`). The in-progress flag replaces a mutex around the job,
+and the done flag publishes the job's results; hence both flags use the plain
+methods, never their `Lax` twins.
+
+- The thread that starts the job calls `append()` on the in-progress flag
+  before any of the work; only the thread whose `append()` returns `true` runs
+  the work.
+- Once the work succeeded, the thread appends the done flag and leaves the
+  in-progress flag set forever, unless something requires its removal (see
+  "Otherwise" below). Hence every later `append()` of it fails, and
+  the thread that wins it never needs to check the done flag again: no other
+  thread can have finished the job before it.
+- When the work failed, the thread removes the in-progress flag and appends no
+  done flag; hence a later caller may run the job again.
+- Every other thread waits while the in-progress flag is set and the done flag
+  is not, then reads the done flag for the outcome.
+
+      if (flags.includes(DoneFlag)) {
+          return true;
+      }
+      if ( ! flags.append(RunningFlag)) {
+          while (flags.includes(RunningFlag) && flags.excludes(DoneFlag)) {
+              QThread::yieldCurrentThread();
+          }
+          return flags.includes(DoneFlag);
+      }
+      if ( ! runJob()) {
+          flags.remove(RunningFlag);
+          return false;
+      }
+      flags.append(DoneFlag);
+      return true;
+
+Otherwise, only when something requires removing the in-progress flag after a
+success too, the thread whose `append()` wins checks the done flag again
+right after it, and skips the work (removing the in-progress flag) when it is
+set.
+The two steps are lock-free; hence a late thread can win the job a second time
+when the work ends between them:
+
+* the late thread reads the done flag, which is not set yet;
+* the thread at work appends the done flag and removes the in-progress flag;
+* the late thread's `append()` of the in-progress flag then wins.
+
+At the end of the work, that thread appends the done flag and removes the
+in-progress flag in one atomic step, `flags.replace(RunningFlag, DoneFlag)`;
+hence no other thread sees both flags cleared, or both set, in between. Use
+`replace()` wherever one flag must be appended and another removed at once.
+The re-check stays: the late thread's read of the done flag comes before that
+step, and its `append()` after it.
+
 ## `QObjectPrivate::get`-style private accessors: two overloads, const FIRST
 
 The Qt idiom for reaching a type's private object without making every consumer a
@@ -347,6 +470,25 @@ mid-teardown), which is how "impossible" lookups on the emitter (`indexOf(socket
   own-destructor fix passes the full suite; the owner-aborts-first variant times out. The object's
   most-derived destructor is the one spot where it is alive enough to emit cleanly yet done enough
   that no one restarts it.
+
+## Emit `destroyed()` early when its listeners need the whole object
+
+On XD, a class's own destructor may emit `destroyed()` itself, as its first
+step, through `QObjectPrivate::emitDestroyed()` (`d->emitDestroyed()` in a
+class whose private derives `QObjectPrivate`). It emits once: `~QObject` then
+finds it emitted and skips it. Use it when a listener of `destroyed()` needs
+more than the object's address:
+
+- The listener finds the object's entry through the derived class's own state,
+  such as an id or a key it holds; hence one lookup by that id instead of a scan
+  by address (a protocol handler finds the stream of a dying network reply by
+  its stream id).
+- The listener casts the object back to its derived type, or calls into it;
+  emitted from `~QObject`, the derived parts are already gone.
+- The listener compares a `QPointer` of its own against the object: until the
+  early emit ends, every `QPointer` to it is still non-null.
+- Emit it before the destructor tears anything down (as `QRemoteUser` does), and
+  never let a listener delete the object; its destructor is already running.
 
 ## `qobject_cast` through an XD decorator (`QObjectDecor`) reaches its decoratee
 
@@ -926,6 +1068,13 @@ The picked sources still `#include` the edited header, so they compile against
 the new contents. Use this only when you KNOW which TUs need the change; when a
 header change must reach everything, let the normal full rebuild run.
 
+A header that a module's precompiled header includes (any QtCore header, in
+every module's `.pch`) cannot be hidden this way: clang checks the header's size
+as well, and refuses the stale `.pch` ("has been modified since the precompiled
+header was built"). After such an edit, delete the `.pch` folder of each module
+in the build dir; hence each module builds its precompiled header again, and
+recompiles in full.
+
 ### Expected-fail, guarded — never add BLACKLIST files
 
 Do not add (or extend) a `BLACKLIST` file to paper over a test that fails in the
@@ -1208,6 +1357,21 @@ returns wrong/null, the string-based connect fails at run time with a
   or the include you must RE-RUN qmake so the Makefile picks up the new moc build
   (see the next section) -- an incremental `make` alone leaves it unbuilt and you
   get `undefined reference to vtable`/`staticMetaObject` link errors.
+
+## The `super` typedef comes right after `Q_OBJECT`
+
+A class with `Q_OBJECT` (or `Q_GADGET`) declares its `typedef <Base> super;`
+(see "Reach a base class's members through `this->` or `super::`" in
+`lang/cpp.md`) on the line right after that macro, before any `friend`
+declaration: the macro must open the class body, and the typedef then leads
+everything after it.
+
+    class Widget : public QObject
+    {
+        Q_OBJECT
+        typedef QObject super;
+        friend class WidgetPrivate;
+    public:
 
 ## Including a generated `moc_*.cpp` / `*.moc`, and re-running qmake after
 
