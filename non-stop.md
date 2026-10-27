@@ -35,6 +35,27 @@ pass that leaves the task done.
   enough". Do not hand back a half-done task with a list of questions in
   place of the missing work.
 
+## Run `tools/non-stop.sh` as the session's watcher
+
+At the start of a session's first task, start `~/AGENT-tools/tools/non-stop.sh`
+for the session itself, detached, so that a "Do you want to proceed?" question
+on a command its judge calls safe gets its "Yes" without waiting for the user:
+
+    setsid nohup ~/AGENT-tools/tools/non-stop.sh --session-id=<id> \
+        > /dev/null 2>&1 < /dev/null &
+
+- `<id>` is the session's own id, the name of its transcript
+  (`~/.claude/projects/*/<id>.jsonl`).
+- Start it once per session: when `pgrep -af "non-stop[.]sh --session-id=<id>"`
+  already prints a watcher, leave that one running. Run that check as a command
+  of its own, since a command line that also starts the watcher matches itself.
+- It needs the session to run in a tmux pane; outside tmux it refuses, and the
+  session runs on without it.
+- A question it leaves to the user is no blocker by itself: go on with every
+  part of the task that does not wait on that command (see "Finish first, ask
+  last").
+- Its usage and edge cases are in `~/AGENT-tools/tools/non-stop.md`.
+
 ## Stop-rationalizations that are FORBIDDEN (negative prompts)
 
 Stopping short almost never announces itself as "I am giving up." It

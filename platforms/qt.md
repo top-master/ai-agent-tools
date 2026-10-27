@@ -346,30 +346,7 @@ exists.
   `&QObject::deleteLater`, as in
   `QSharedPointer<T>(new T, &QObject::deleteLater)`. Whichever thread drops
   the last reference, the deletion then runs in the object's own thread.
-- Where that thread may have finished by then, or may run a nested event loop
-  that never returns (a posted `deleteLater()` waits for its own loop level),
-  make XD's `QSHAREDPOINTER_DELETER(T, ptr->dispose(<reason>))` the default
-  deleter of every `QSharedPointer<T>`, as `QThreadSlotable` does with its
-  `deleteSafe()`. Connect each signal that ends the object's use directly
-  (`Qt::DirectConnection`) to a slot that calls the same `dispose()` with its
-  own reason: the thread's `finished()` and `destroyed()`, and the
-  `destroyed()` of the object it serves (a thread that never starts, or
-  finished already, emits no `finished()` for it). `dispose()` decides under a
-  mutex of the object's own, never the thread's lock, and dereferences no
-  `QThread`, since the thread's controller may delete it once it finished. Of
-  the owner's call and the first end, the later one deletes:
-  - the owner's call deletes right away once the object's thread ended; before
-    that, it invokes a slot that calls `dispose()` again, with
-    `Qt::QueuedConnection` (a queued call runs at any loop level);
-  - an end deletes when the owner already let go (which covers a queued call a
-    finishing thread never runs), else it leaves the deletion to the owner's
-    call;
-  - the served object destroyed in the object's own thread leaves that thread
-    running, hence the owner's later call still queues; destroyed in another
-    thread, it counts as the thread's end, since Qt allows deleting an object
-    from another thread only once its own thread runs no more events.
-
-  A `QThread` cannot own such an object as its parent: Qt refuses a parent in
+- A `QThread` cannot own such an object as its parent: Qt refuses a parent in
   another thread.
 - On XD, a parent counts as one more strong reference of a child that a
   `QSharedPointer` holds: `setParent()` adds to the child's strong count, and
@@ -607,6 +584,68 @@ repeated `d_func()->...` at each use. The macro names the type, declares the
 
 After a fold or another rewrite of XD's history, the user force-pushes it on
 their own. A reply, report, or `Still open` list never mentions that push.
+
+## A new file follows the naming of the module it joins
+
+`lang/cpp.md`'s "Name a new file with `-` between its words, one content per
+file" applies in Qt and/or XD only to a new module: a library, plugin, tool, or
+test project that is new as a whole. A new file added to a module that already
+exists follows that module's own naming, which in Qt and XD glues the words
+together (`qnetworkreplyhttpimpl_p.h`, `qhostinfo_unix.cpp`), and its layout of
+classes per file.
+
+- Tell a new module from an existing one by its existing files: a module whose
+  files already join their words with `-` (such as `src/plugins-static/*` and
+  `src/tools/format`) is new, and its new files take the `-` form; a module
+  whose files glue their words follows that form.
+- Unless the user explicitly asks to rename existing files, a rename never
+  turns an existing module's files to the `-` form.
+
+## Licensing
+
+XD's own additions ship under the Apache License 2.0 (section 3 of the root
+`LICENSE.txt`); the header of each file XD adds states that, in one of two
+forms.
+
+- Every file of a new module (a library, plugin, tool, or test project that
+  XD adds as a whole) starts with an SPDX header, in the file's own comment
+  syntax (`//` in C and C++, `#` in a `.pro`, `.pri`, or `.prf`):
+
+      // Copyright (C) 2015 The XD Company Ltd.
+      // SPDX-License-Identifier: Apache-2.0
+
+- A file that XD adds to a pre-existing module starts with the long Apache 2.0
+  block that the module's other XD files carry, as in QtRemote:
+
+      /****************************************************************************
+      **
+      ** Copyright (C) 2015 The XD Company Ltd.
+      **
+      ** This file is part of the <Module> module of the XD Toolkit.
+      **
+      ** $QT_BEGIN_LICENSE:APACHE2$
+      **
+      ** Licensed under the Apache License, Version 2.0 (the "License");
+      ** you may not use this file except in compliance with the License.
+      ** You may obtain a copy of the License at
+      **
+      **     http://www.apache.org/licenses/LICENSE-2.0
+      **
+      ** Unless required by applicable law or agreed to in writing, software
+      ** distributed under the License is distributed on an "AS IS" BASIS,
+      ** WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+      ** See the License for the specific language governing permissions and
+      ** limitations under the License.
+      **
+      ** $QT_END_LICENSE$
+      **
+      ****************************************************************************/
+
+  In a file under `tests/`, only the module line differs: it reads
+  `** This file is part of the test suite of the XD Toolkit.`
+- A file that XD adds never takes an LGPL block (`$QT_BEGIN_LICENSE:LGPL21$`
+  and the like): that block belongs to the files that came from upstream Qt,
+  whose headers follow Rule 6 of `~/AGENT-tools/clean-room.md`.
 
 ## Threading
 
@@ -885,6 +924,19 @@ The infrastructure that makes the name work on a rootless, loopback-only box:
   launch not one per test. Resolver liveness is a **UDP** bind-probe (a TCP `canBind()`
   would miss a UDP listener).
 
+### server-dummy behaves as the test case asks, not as it sees fit
+
+server-dummy simulates server routes and their edge cases; each test case picks
+the server's behavior for the edge case it targets.
+
+- Give a behavior that only some servers show (an abort on a socket error, a
+  delay, a pacing) an `.ini` switch whose default keeps the server as it was;
+  hence the existing test cases stay as they are.
+- Turn it on only in the rows whose edge case has it, through the
+  `TestServerEditor`; better still, duplicate the test case, with one row for
+  each side of the switch.
+- The details live in `tests/auto/helpers/server-dummy/README.md`.
+
 ### A real external host → gate on `TestEnv::hasInternet()`
 
 Prefer serving every fetch from server-dummy under a test domain (above), so the row
@@ -952,6 +1004,11 @@ NEVER hand-roll the compile -- no direct `qmake ... CONFIG+=memory_safe`, no
 - `--qmake` stops at the first project whose qmake fails. Only
   `--force-qmake` (`--qmake` plus make's keep-going `-k`) goes on past it;
   never add `-k` to a default path.
+- `--save-space` reclaims disk once each project links: it deletes every
+  object file (`*.o`, or `*.obj` on Windows) in the project's objects folder
+  and in its build folder, plus the moc, rcc and uic output; the target and
+  its import library stay. Hence keep no file of your own with those suffixes
+  in a build folder: a `--save-space` build deletes it.
 - XD's `lib/` and `bin/` are shared outputs: a library or tool build writes
   there even from another build dir. Check which toolchain built what is
   there (`readelf -d lib/libQt5Core.so` naming `libpizlo` means Fil-C) before
@@ -1327,6 +1384,22 @@ reach for it here. The comment-side twin (name the module `QtCore`, not
   `for(ever) { ... break() }` form. There is NO `forever { }` loop in qmake —
   `break()` inside a bare `forever { }` errors with "Unexpected break()"; write
   `for(ever)` instead.
+
+## A feature that must run before another is loaded from that other one
+
+When a feature `<early>.prf` sets what another feature `<late>.prf` reads (a
+variable, such as the `QT` that `qt.prf` resolves), `<late>.prf` loads it, on
+its first line that reads it, guarded by `<early>`'s own `CONFIG` value:
+
+    <early>: load(<early>)
+
+- qmake loads the features of `CONFIG` from its last value to its first, and
+  skips a feature already loaded; hence the line loads `<early>` only when
+  nothing loaded it yet, and a project may still load any other feature
+  before it.
+- Never reorder `CONFIG` to get the order (such as moving `<early>` to the end
+  in `default_post.prf`): that takes the order out of the project's hands.
+- A project opts out with `CONFIG -= <early>`, which the guard honors.
 
 ## A QObject subclass wired into signals/slots needs `Q_OBJECT`
 

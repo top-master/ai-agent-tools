@@ -283,5 +283,14 @@ if find "$AGENT_TOOLS" \( ! -group "$GROUP" -o ! -perm -g=rw \) -print -quit | g
   find "$AGENT_TOOLS" -type d ! -perm -g=s -exec chmod g+s {} +
 fi
 
+# When the folder is a git repository, make git itself create new objects
+# group-writable too; else a commit made as root leaves object folders that the
+# granted users cannot write, until this script runs again. Only the group's
+# members (the users granted above) gain from it. Writes the config file
+# directly; hence no git safe.directory check stands in the way.
+if [ -f "$AGENT_TOOLS/.git/config" ]; then
+  git config --file "$AGENT_TOOLS/.git/config" core.sharedRepository group
+fi
+
 echo "prepare.sh: done — $AGENT_TOOLS is group-$GROUP and reachable by its members."
 echo "prepare.sh: note — a newly added user must start a fresh login before the group takes effect."

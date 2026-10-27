@@ -4,9 +4,9 @@ The `be non-stop` keyword in a prompt turns on this mode for the whole
 task; `continue non-stop` (and `continue nonstop`) are aliases that turn it
 on the same way -- use one to resume the mode across turns. The word is only
 the trigger; these are the rules the run follows.
-It builds on the `non-stop` mode: a `be non-stop` prompt also contains
-`non-stop`, so that mode's "finish first, ask last" rules load too, and
-this file only adds the decision-logging on top of them.
+It builds on the `non-stop` mode: read `~/AGENT-tools/non-stop.md` and follow
+every rule in it (its "finish first, ask last" rules and the rest); this file
+only adds the decision-logging on top of them.
 
 ## Decide on your own, and log every automatic decision in HTML
 

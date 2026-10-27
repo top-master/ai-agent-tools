@@ -782,6 +782,10 @@ first or breaking a constructor-initializer list -- live in their own files
 - When the user prompts with numbered tasks (`1: ...`, `2: ...`,
   `3: ...`), do them in that exact order. By default, finish task N
   before you start task N+1.
+- `#:` is the task separator of a prompt that numbers no task: each `#:`
+  (`#: ...`, then `#: ...` again) opens the next task, the first one task 1,
+  the next one task 2, and so on, and every rule here applies to them as it
+  does to `1:`, `2:`, and the rest.
 - Treat **`after done`** as a case-insensitive pattern, not a literal
   string: `After done;`, `after done,`, `AFTER DONE;`, `After done`
   with no punctuation, and any other capitalization or trailing
@@ -960,6 +964,7 @@ The redirects (see the entry rule above for how each maps to a file):
   `redirect-globals.md`
 - `be non-stop`, `continue non-stop`, `continue nonstop`: `mode-non-stop.md`
 - `be clean-room`: `clean-room.md`
+- `docker`: `docker/docker.md`
 
 ## `be compat`, `extends`, or `be compatability` → see `compat.md`
 
@@ -1463,6 +1468,30 @@ other boolean expression) does not fit one line, lay it out like this:
   a line of its own, at the column of the `if`. The body then cannot blend
   into the condition's last line, which already sits indented. A condition
   that fits one line keeps its `{` at the end of that line.
+
+## Break a long operator chain between groups of related operands
+
+This holds in every language, for a chain of a binary operator that does not
+fit one line: stream inserts (`<<`), concatenation (`+`), flag unions (`|`),
+and the like. A boolean condition follows the condition rule above instead.
+
+    out << "<label>" << <input> << <mode>
+        << <expectedResult> << <settingThatCausesIt>;
+
+- Break before an operator, so each continuation line starts with it, indented
+  one step (4 spaces) past the line that opened the statement.
+- Break only between groups of operands that belong together, never inside a
+  group: the values that describe one aspect (an expected error and the
+  setting that causes it), a key and its value, a format and its arguments. A
+  line that keeps its group whole may run to 80 columns; a group that would
+  pass 80 even so splits like any other operands. This is the same grouping
+  that `lang/cpp.md` "Wrapping a parameter list" asks of parameters.
+- When the chain mixes different operators (`<<` with `+`, `+` with `*`),
+  check what each operator joins before choosing the breaks: the operands of a
+  tighter operator that build one value stay on one line, and a part that does
+  not relate to its neighbors gets a line of its own.
+- This governs the chains you add or edit; pristine upstream code keeps its
+  layout.
 
 ## Guard the abnormal case in the `if`; leave the normal flow outside
 

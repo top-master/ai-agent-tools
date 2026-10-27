@@ -55,10 +55,9 @@ CLAUDE_BIN=${CLAUDE_BIN:-claude}
 # that runs outside the tmux session, while `free-memory.sh --claude` ends it.
 ELSEWHERE_WAIT_SECONDS=180
 
-# Lets `claude_runs_session` find a session started without `--resume`:
-# Claude Code writes one `<pid>.json` there per running process, naming the
-# session it runs.
-CLAUDE_SESSIONS_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions
+# Finds a running session's process and pane: `claude_session_pid` and
+# `claude_session_pane`.
+. "$(dirname "$(readlink -f "$0")")/lib/claude-session.sh"
 
 # MARK: Helpers.
 
@@ -78,59 +77,9 @@ pane_command() {
     tmux display-message -p -t "$1" '#{pane_current_command}' 2>/dev/null
 }
 
-# Prints the pid of the `claude` process of this user that runs `RESUME_ID`,
-# found by its `--resume` argument or by Claude Code's record of the process;
-# the tmux session of `--find` may not hold it. Fails when none runs it.
-claude_session_pid() {
-    local pid
-    for pid in $(pgrep -x -u "$(id -un)" claude); do
-        if tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null \
-            | grep -qF -- "--resume $RESUME_ID"
-        then
-            echo "$pid"
-            return 0
-        fi
-        if grep -o '"sessionId" *: *"[^"]*"' \
-            "$CLAUDE_SESSIONS_DIR/$pid.json" 2>/dev/null \
-            | grep -qF -- "\"$RESUME_ID\""
-        then
-            echo "$pid"
-            return 0
-        fi
-    done
-    return 1
-}
-
 # Succeeds when a `claude` process of this user runs `RESUME_ID`.
 claude_runs_session() {
-    claude_session_pid > /dev/null
-}
-
-# Prints the tmux pane (such as `%3`) of the `claude` process that runs
-# `RESUME_ID`, as tmux recorded it in that process's environment; fails when
-# none runs it, or it runs outside tmux.
-#
-# The pane counts only when its shell is an ancestor of that process: a
-# process started outside tmux can still inherit `TMUX_PANE` from a shell that
-# ran in some pane.
-claude_session_pane() {
-    local pid pane pane_pid parent
-    [ -n "$RESUME_ID" ] || return 1
-    pid=$(claude_session_pid) || return 1
-    pane=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
-        | sed -n 's/^TMUX_PANE=//p')
-    [ -n "$pane" ] || return 1
-    pane_pid=$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null) \
-        || return 1
-    parent=$pid
-    while [ -n "$parent" ] && [ "$parent" -gt 1 ]; do
-        if [ "$parent" = "$pane_pid" ]; then
-            echo "$pane"
-            return 0
-        fi
-        parent=$(awk '/^PPid:/ { print $2 }' "/proc/$parent/status" 2>/dev/null)
-    done
-    return 1
+    claude_session_pid "$RESUME_ID" > /dev/null
 }
 
 # Succeeds when this run reads from and writes to a terminal, where it then
@@ -293,7 +242,7 @@ if tmux has-session -t "=$SESSION" 2>/dev/null \
 then
     # Already runs there.
     :
-elif pane=$(claude_session_pane); then
+elif pane=$(claude_session_pane "$RESUME_ID"); then
     TARGET=$pane
     SESSION=$(tmux display-message -p -t "$TARGET" '#{session_name}')
 elif ! tmux has-session -t "=$SESSION" 2>/dev/null; then

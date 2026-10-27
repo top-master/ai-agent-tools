@@ -92,6 +92,19 @@ out.
 - A file whose working copy needs CRLF but that no rule covers gets a rule
   (`*.<ext> text eol=crlf`), rather than a CRLF copy in the index.
 
+## Changes to `~/AGENT-tools` are committed right away, without asking
+
+A change you make in the shared rule base, `~/AGENT-tools` (a rule file, a
+tool script, a template), goes into a commit of its own as soon as that change
+is done, with no question to the user first. The user may later ask to fold
+some of those commits together; until then, each stays as it is.
+
+- This is the one standing exception to "Never stage unless the prompt asks for
+  it" below; it covers `~/AGENT-tools` only, never a project repository.
+- Every other rule in this file still holds for such a commit: the message
+  form, `+0000`, committer equal to author, and no AI trailer.
+- Push only when the user asks.
+
 ## Never stage unless the prompt asks for it
 
 Leave every change you make unstaged (`git add` and any other command that
@@ -126,9 +139,19 @@ every time.
   `<area>: <reason>: <subject text>`.
 - Write the message as a single line, the subject alone, with no body. A body
   is allowed only when at least 6 of the 10 commits before it on HEAD's chain
-  carry one (`git log -10 --format=%b`), or when a prompt of the session asks
-  for a longer message and no later prompt took that back. What a body would
-  explain belongs in the code's comments and doc-comments.
+  carry one, or when a prompt of the session asks for a longer message and no
+  later prompt took that back. What a body would explain belongs in the code's
+  comments and doc-comments.
+  - Check that count before writing every message (a new commit, an amend, a
+    fold, a reworded message), and never ask the user which form to use. The
+    number of the last 10 commits that carry a body:
+
+        for c in $(git rev-list -10 HEAD); do
+            git log -1 --format=%b "$c" | grep -q . && echo body
+        done | wc -l
+
+  - Below 6, the message is one line, no matter how long the change list is:
+    join the parts with `;` inside that line.
 - End the subject line with a single full stop (`.`). The subject
   is a sentence that names the change, so it closes like one, and a
   consistent terminator keeps a truncated or concatenated log line
@@ -352,7 +375,7 @@ latest of the two wins.
 - When no commit after the limit changed it either, the change goes into a new
   commit, never into a commit at or below the limit.
 - While the rule-set is off, a change folds into the commit that added the
-  file, however old, or into the commit the prompt names.
+  file, no matter how old, or into the commit the prompt names.
 
 ## A fold leaves every other commit's changes as they were
 
@@ -425,6 +448,11 @@ kinds of tag differently:
   release of the content. Re-point each to its rewritten equivalent, found by
   message on HEAD's chain (`git tag -f <tag> <new-sha>`), and drop one whose
   content was folded into another version.
+  - A version number may end in a pre-release suffix (`v5.10.0-rc3`,
+    `2.1-beta1`, `1.0.0-alpha.2`), but only one from this list: `alpha`,
+    `beta`, `rc`, `pre`, `preview` or `dev`, then an optional `.` and number.
+    Any other suffix (`1.0-fix`, `2.3-old`) may be a marker; hence such a name
+    is a marker tag.
 - **Marker tags** (`new`, `old`, `last`, `tmp`, `good`, `bad`, `backup-1`,
   `before-all`, `prefold-*`, and any other name that is not a version) are the
   operator's bookmarks: they record a point in history as it was, for example
@@ -434,9 +462,11 @@ kinds of tag differently:
   `new` or `old` says when it was set, not which version it is; hence it is a
   marker too.
 - A script that rewrites history (a filter, a chain of `commit-tree` commits)
-  applies the same split: it picks the version tags by a name pattern (for
-  instance `^(v?[0-9]+(\.[0-9]+)+[a-z0-9]*|upstream-v?[0-9]+(\.[0-9]+)+)$`) and
-  never loops over every tag (`git tag`) moving them all.
+  applies the same split: it picks the version tags by a name pattern, such
+  as the one below, and never loops over every tag (`git tag`) moving them
+  all.
+
+      ^(v?[0-9]+(\.[0-9]+)+[a-z0-9]*(-(alpha|beta|rc|pre|preview|dev)\.?[0-9]*)?|upstream-v?[0-9]+(\.[0-9]+)+)$
 - Report which version tags moved (old and new hash). A marker tag left on a
   rewritten commit needs no report.
 - Push a moved version tag to the remote without asking once the commit it now

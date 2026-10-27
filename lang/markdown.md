@@ -12,8 +12,8 @@ and the table steps below do not apply to it. Such sites may render every line
 break as a visible break; hence a paragraph wrapped for the terminal shows up
 there as a column of ragged short lines.
 
-- Write each paragraph, list item and table row as one line, however long;
-  break a line only where the rendered text needs a break.
+- Write each paragraph, list item and table row as one line, no matter how
+  long; break a line only where the rendered text needs a break.
 - Keep a code block's command on one line too: a shell continuation mark at a
   line end differs between shells, and a reader may paste it into the wrong one.
 - The wording rules below still apply; only the line layout changes.
@@ -23,8 +23,9 @@ there as a column of ragged short lines.
 Markdown prose (a `README.md`, a guide, a rule file, a report) is worded the
 way `~/AGENT-tools/comment.md` words comments, by the same rules:
 
-- "Write `hence`, never `so`, to join a cause to its effect", and "Justify a
-  choice with `hence`, not a dashed `-- a better fit` tail";
+- "Write `hence` for a consequence and `so that` for a purpose, never a bare
+  `so`", and "Justify a choice with `hence`, not a dashed `-- a better fit`
+  tail";
 - "Keep a verb next to its object; put a condition first";
 - "Name what `both`, `all` or `each` counts, right beside it";
 - "In a comma-separated list, a comma only separates items";

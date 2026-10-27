@@ -23,8 +23,9 @@ upper-case, ends with a period, never trails at the end of a code line, wraps
 every code name in backticks when it is a plain comment (`//`, `/* */`, `#`; see
 "Wrap a code name in backticks"), names the module not the built artifact,
 exposes no prompt/task/provenance, uses doc-comment syntax rather than a plain
-`//` block when it documents a symbol, joins a cause to its effect with `hence`,
-never `so` (search the comments you touched for `so`), and -- on a header
+`//` block when it documents a symbol, joins a cause to its effect with `hence`
+and a purpose with `so that`, never a bare `so` (search the comments you touched
+for `so` and `hence`), and -- on a header
 declaration whose symbol a source file defines -- is not present at all (that
 documentation lives on the definition in the source).
 
@@ -33,9 +34,10 @@ into the surrounding file's comment style -- which may itself break these rules,
 hence it is never the authority for a comment you author -- or (b) treat
 comments as an afterthought behind the logic. Six slips in particular survive
 the inline attempt and are only reliably caught by this final sweep: a trailing
-comment, a provenance leak, a `so` where `hence` belongs, a bare code name in a
-plain comment, a plain `//` block where a symbol wants a doc-comment, and a
-comment left on a header declaration that a matching source file defines. Fix
+comment, a provenance leak, a `so` where `hence` belongs (or a `hence` where
+`so that` belongs), a bare code name in a plain comment, a plain `//` block
+where a symbol wants a doc-comment, and a comment left on a header declaration
+that a matching source file defines. Fix
 ONLY the comments you authored or touched; never sweep a file's pre-existing
 comments (see the "do not sweep untouched" carve-outs below).
 
@@ -182,6 +184,20 @@ comments (see the "do not sweep untouched" carve-outs below).
     the code sees or why it acts ("future failures of this
     assertion", "the diagnostic dump above", "the test's stderr"), not
     the throwaway log the user happened to share this turn.
+
+### Removing the comments of a symbol removes its doc-comment only
+
+When the prompt asks to remove (or drop) the comments of a symbol (a function,
+a class, a variable, and the like), remove its doc-comment, the block above the
+symbol that describes it, and nothing else:
+
+- Keep the inline and inner comments in the symbol's body, the ones that
+  explain how its logic works. Remove those only when the prompt targets them,
+  for instance by saying "and inline comments" or similar, or by describing
+  which comments it means.
+- Never remove a comment after the symbol: only the comments before it may
+  talk about it. A comment after it needs a double check of what it describes
+  first, as it usually belongs to the code that follows.
 
 ### Orphan comments — never leave a doc-comment stranded
 
@@ -586,7 +602,8 @@ NOT tack the reason on as a dashed afterthought — `... -- a better fit for
 a PTR row.`, `... -- the cleaner option`, and similar. That trailing
 `-- ` clause is ugly, and the `a better fit for X` filler gets written
 again and again across a codebase. Fold the reason into the sentence with
-`hence` (see "Write `hence`, never `so`" below).
+`hence` (see "Write `hence` for a consequence and `so that` for a purpose"
+below).
 
 Wrong, a dashed justification tacked on the end:
 
@@ -600,33 +617,39 @@ Right, the reason carried by `hence`:
 When you touch a comment that ends in such a dashed `-- a better fit`-style
 tail, reword it this way in the same change.
 
-### Write `hence`, never `so`, to join a cause to its effect
+### Write `hence` for a consequence and `so that` for a purpose, never a bare `so`
 
 In every comment, doc-comment and project doc (a Markdown file or any other) you
-write, a clause that follows from the one before it is joined with `hence`,
-never with `so`. This holds for EVERY such join, not only when justifying a
-choice: `X, so Y`, `X; so Y`, `X, so that Y` and a sentence starting `So` all
-count. `hence` marks the second part as the deliberate consequence; `so` reads
-as a loose, spoken aside.
+write, a clause that follows from the one before it is joined by what it is to
+that clause: a consequence takes `hence`, a purpose takes `so that` (or `to`).
+A bare `so` (`X, so Y`, `X; so Y`, a sentence starting `So`) is never the join;
+it reads as a loose, spoken aside, and hides which of the two it means.
 
-- Consequence (`X, so Y`): write `X; hence Y` or `X, hence Y`.
-- Purpose (`do X so that Y`, `so Y can`): write `X; hence Y` as well, or
-  name the purpose with `to` (`do X to make Y ...`).
+- Consequence: Y happens because of X, while X was not done for Y. Write
+  `X; hence Y` or `X, hence Y`.
+- Purpose: X is done in order for Y to happen. Write `X so that Y`, or name the
+  purpose with `to` (`do X to make Y ...`). Never `hence` there: it would say
+  that Y merely follows from X, where the comment means that X exists for Y.
+- To tell the two apart, put the words in place of the join: when "because of
+  that" fits, it is a consequence; when "in order that" fits, it is a purpose.
 - `so` as an intensifier (`so many`, `so long`) is a different word and stays.
 
 Wrong:
 
     // The parent swaps the file when APP_ENV is set, so `.env` never loads.
-    // Does nothing, so that parent::bootstrap() loads the root `.env`.
+    // Does nothing; hence parent::bootstrap() loads the root `.env`.
+    // Reports it and leaves the port unbound, hence the test sees a refusal.
 
 Right:
 
     // The parent swaps the file when APP_ENV is set; hence `.env` never loads.
-    // Does nothing; hence parent::bootstrap() loads the root `.env`.
+    // Does nothing so that parent::bootstrap() loads the root `.env`.
+    // Reports it and leaves the port unbound so that the test sees a refusal.
 
 Before ending a turn or committing, search every comment you wrote or edited
-for the word `so` (and `So`), and rewrite each hit that joins two clauses. It
-is the slip this rule exists for: the word comes naturally while drafting.
+for the word `so` (and `So`), and rewrite each hit that joins two clauses; check
+each `hence` as well, and turn it into `so that` where the clause is a purpose.
+It is the slip this rule exists for: the word comes naturally while drafting.
 
 ### Keep a verb next to its object; put a condition first
 
@@ -862,6 +885,20 @@ grepping for assignments.
   can carry no comment at all — prefer removing an over-long header
   comment to relocating it when the source already explains the
   mechanism (e.g. a `TRACE/` block at the behaviour's real site).
+
+### A general mode's docs name what it does, not the parts that use it
+
+A general mode is a switch or a setting that many parts of the code read: a
+log level, a dry-run flag, a shared debug option, and the like. Its docs say
+what the mode means; they do not list the parts that read it or what each part
+does under it. Hence the mode knows nothing of the parts that use it, and a part
+that starts or ends using it leaves the mode's docs as they are.
+
+- Document such a use on the part that uses the mode: that part's own doc
+  comment says what it does differently under the mode.
+- Before you document a use on the mode itself, ask the user, at least once
+  in each session, whether the mode's docs should name such uses or remain
+  unchanged. Until the user answers, leave the mode's docs unchanged.
 
 ## Threading
 

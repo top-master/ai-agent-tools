@@ -47,6 +47,45 @@ block. A multi-line `//` block above a member is always wrong: convert it to a
 - A multi-line doc-comment belongs in the `.cpp`, not the header (see
   `comment.md`); only when the symbol is header-defined with no source home does
   the `/*!` block stay in the header.
+- A doc-comment names a member by its class, such as `IniWatcher::load()`, which
+  Doxygen links; never through an access chain such as `watcher()->load()`, which
+  it cannot link and which then reads as neither a link nor code. Write a chain
+  only when the comment shows an expression as an example, and then in backticks
+  (`` `watcher()->load()` ``).
+
+## Write each doc-comment command in its `@` form
+
+A doc-comment you write spells each Doxygen command with `@`, never with a
+backslash: `@p <name>` for a parameter the text names, and `@param`,
+`@return`, `@ref`, `@class`, `@internal` and the rest the same way, not
+`\a <name>`, `\ref` or `\class`. A viewer that reads a backslash as an
+escape shows `\a` as a control character, while the `@` form reads the same
+in every viewer.
+
+- A doc-comment you edit takes the form that the other doc-comments of its file
+  use: in a file whose doc-comments write `\a <name>`, the edited one writes
+  `\a` too; hence one file never mixes the two forms.
+- A doc-comment you add to such a file still takes the `@` form.
+
+## Format each commit with `~/projects/xd/bin/format --git HEAD~`
+
+Right after each commit you make or amend in C++ code, run the format tool on
+the lines that commit changed, from inside the repository:
+
+    ~/projects/xd/bin/format --headless --git HEAD~
+
+Then fold what it changed into that same commit (`git commit-amend`), and fix
+the lines it reports for a person to fix, in that commit too, when they are
+yours.
+
+- `--git HEAD~` is the short form of `--git HEAD~...HEAD`: the tool adds
+  `...HEAD` to a single revision that names no range.
+- The tool exits with `1` when it changed a file or left an issue to fix,
+  which is no failure; `2` is an error.
+- A history rewrite that makes or changes commits (a fold, a rebase) runs the
+  tool at each commit it rewrites, before the next one replays.
+- Skip the run only while a prompt of the session explicitly asks not to
+  format, and no later prompt took that back.
 
 ## Always brace the body of every loop and `if`/`else`
 
@@ -228,6 +267,36 @@ leading `./` pins the lookup to the current directory and removes that ambiguity
 Use it for every same-directory relative include; keep angle brackets
 (`<QtCore/...>`) for the headers you genuinely want found through the search
 paths.
+
+## Name a new file with `-` between its words, one content per file
+
+A file you add names its words joined by a `-`, never glued together and
+never joined by a `_`: `config-scanner.h` and `config-scanner.cpp`, not
+`configscanner.h` or `config_scanner.h`. A reader sees the words of the name at
+a glance, and the name of a class like `Config::Scanner` maps to its file
+without guessing.
+
+- Each content gets its own header and source pair, named for it: one class
+  (`Config::Scanner` in `config-scanner.h`, `Config::Parser` in
+  `config-parser.h`), with only what serves that class alone beside it (a
+  typedef of it, a small helper type no other file uses). Two classes that each
+  stand on their own never share one file.
+- A class without logic of its own (a data class whose members are all inline)
+  gets a header alone, with no source file.
+- Every class gets its own pair, even one that only a registry creates (each
+  rule of a tool, say); many such classes sit in a folder of their own
+  (`rules/reference-space.h`), whose name then stands in for a prefix or
+  suffix the file names would repeat (no `-rule` on each).
+- A helper function that one class alone uses stays a `static` of that class's
+  source; helpers that several classes share form one pair named for their
+  group (`rules/comment-helpers.h`).
+- A name that a tool sets keeps its own form: a QtTest test source
+  (`tst_<name>.cpp`), a qmake feature named after its `CONFIG` value, and a
+  file a generator writes (`moc_<name>.cpp`).
+- This governs the files you add. A file that already exists keeps its name,
+  unless the user explicitly asks for these naming rules to apply to existing
+  files as well. The platform rules may limit it further (see the platform
+  file).
 
 ## Spell out `inline` on new inline code
 

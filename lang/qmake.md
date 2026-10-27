@@ -143,6 +143,14 @@ where the text ends up:
 - **A feature `.prf` whose basename matches a `CONFIG` value is auto-`load()`ed.**
   Put a helper you do NOT want auto-loaded OUTSIDE `mkspecs/features/` and
   `include()` it explicitly (why e.g. `save_space.prf` lives in `mkspecs/xd/`).
+- **`load(<feature>)` runs a feature at most once per project.** A later
+  `load()` of the same feature does nothing, wherever it stands (a `.pro`, a
+  `.prf`, or a function), and the auto-load of a `CONFIG` value whose feature
+  already ran does nothing either. Hence a second `load()` cannot redo what the
+  feature did, for instance after a change to the `CONFIG` value it reads, and
+  a `load()` inside a function does nothing when the project loaded that
+  feature before. `include()` runs its file every time. Put work that must run
+  again into a function that the feature defines, and call that function.
 - **A `.qmake.conf` is auto-loaded ONLY from the consuming `.pro`'s own root
   directory.** A `.pri` pulled into another tree (e.g. a vendored library) does
   NOT get that tree's `.qmake.conf` automatically — `include()` it explicitly.

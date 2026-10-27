@@ -64,7 +64,7 @@ IN_USE=""
 # The ids of the Claude Code sessions a live `claude` process runs, one per
 # line; set by `collect_live_sessions`. A folder named after one of them (Claude
 # Code's scratch and task folders under /tmp/claude-<uid>/) is never deleted,
-# however long it sat unchanged.
+# no matter how long it sat unchanged.
 LIVE_SESSIONS=""
 
 # Set to 1 by --headless; deletes /tmp entries without asking.

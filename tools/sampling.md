@@ -69,10 +69,10 @@ hangs and blocked waits.
    - **gdb re-attach -- universal fallback, but LOW frequency.** A fresh
      `gdb -p PID` reloads the target's symbols on every attach (~1-2 s on a big
      Qt/Fil-C binary), so an attach-per-sample loop tops out near one stack
-     every 1-5 s however short the `sleep`: a `sleep 0.5` loop yields ~10 stacks
-     a minute, NOT ~120. That is enough to read a steady hang, never a time
-     distribution. Trim the attach cost with `set debuginfod enabled off` and
-     `set auto-load no` (init commands, before attach):
+     every 1-5 s, no matter how short the `sleep`: a `sleep 0.5` loop yields ~10
+     stacks a minute, NOT ~120. That is enough to read a steady hang, never a
+     time distribution. Trim the attach cost with the init commands (before
+     attach) `set debuginfod enabled off` and `set auto-load no`:
 
          for i in $(seq 1 N); do
            kill -0 "$PID" 2>/dev/null || break
