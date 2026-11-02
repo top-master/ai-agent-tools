@@ -3,14 +3,16 @@
 #
 # A trimmed cousin of dev.sh: it keeps that script's "share the rule
 # folder" and "merge drifting copies" jobs and drops everything else —
-# no --backup/--restore, no Claude credential or config handling, no
-# dev shell. All it does is make ~/AGENT-tools reachable by the users
-# you name and fold any private copy each of them keeps into the one
-# shared folder. It also opens the plain shell scripts kept directly in
-# root's home (load.sh and its siblings) to group read and execute —
-# never write — and drops a symlink to each into every granted user's
-# home, so a member can find and launch ~/load.sh directly instead of
-# through sudo (root's home itself stays unlistable).
+# no --backup/--restore, no Claude credential handling, no dev shell.
+# Its one Claude setting turns off the left-arrow gesture that leaves a
+# session for the agents view. Otherwise, all it does is make
+# ~/AGENT-tools reachable by the users you name and fold any private
+# copy each of them keeps into the one shared folder. It also opens
+# the plain shell scripts kept directly in root's home (load.sh and its
+# siblings) to group read and execute, never write, and drops a symlink
+# to each into every granted user's home, so that a member can find and
+# launch ~/load.sh directly instead of through sudo (root's home itself
+# stays unlistable).
 #
 # Access is carried by a shared group (agentshare): a member can
 # traverse root's home far enough to reach the folder and has group
@@ -149,6 +151,45 @@ link_home_scripts() {
   done < <(find "$PARENT" -maxdepth 1 -type f -name '*.sh' -print0)
 }
 
+# disable_left_arrow_agents: turn off Claude Code's "left arrow opens
+# agents" gesture for one granted user, so that a stray left-arrow press
+# on an empty prompt never leaves the session.
+#
+# The gesture is the `leftArrowOpensAgents` key of the user's global
+# config (`~/.claude.json`); it has no keybinding to move elsewhere, and
+# `false` turns it off. The file is edited as the user, so that it keeps
+# its owner; every other key stays as it was, and a key that is already
+# `false` leaves the file untouched. A running Claude session may keep
+# its old value until it restarts.
+disable_left_arrow_agents() {
+  local user=$1 home
+  home=$(home_of "$user") || return 0
+  su "$user" -c "python3 - '$home/.claude.json'" <<'PY'
+import json
+import os
+import sys
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as file:
+        config = json.load(file)
+except FileNotFoundError:
+    config = {}
+except (OSError, ValueError) as error:
+    print(f"prepare.sh: cannot read {path} ({error}); left it alone", file=sys.stderr)
+    sys.exit(0)
+if config.get("leftArrowOpensAgents") is False:
+    sys.exit(0)
+config["leftArrowOpensAgents"] = False
+temporary = path + ".prepare-tmp"
+with open(temporary, "w", encoding="utf-8") as file:
+    json.dump(config, file, indent=2)
+    file.write("\n")
+os.replace(temporary, path)
+print(f"prepare.sh: turned off the left-arrow agents view in {path}")
+PY
+}
+
 # list_users: show the candidates, marking who is already in the group,
 # so the operator can see who still needs granting.
 list_users() {
@@ -272,6 +313,12 @@ done < <(find "$PARENT" -maxdepth 1 -type f -name '*.sh' -print0)
 # root's home itself stays unlistable (see link_home_scripts).
 for u in "${users[@]}"; do
   link_home_scripts "$u"
+done
+
+# Keep a stray left-arrow press from leaving a Claude session (see
+# disable_left_arrow_agents).
+for u in "${users[@]}"; do
+  disable_left_arrow_agents "$u"
 done
 
 # Hand the folder itself to the group read-write, and set the setgid

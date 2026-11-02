@@ -122,6 +122,22 @@ working tree, and the reply names the commit it belongs to, so the user can
 stage and fold it. Staged state the user set up stays untouched (see the
 Core rules in `AGENTS.md`); this rule is about hunks YOU would add.
 
+## Create no branch unless the prompt asks for one
+
+Create a branch, local or remote, only when the user's prompt explicitly asks
+for a new branch: it names the branch to create, or says to create, cut, or
+push to a new branch. Otherwise the work stays on the branches that exist.
+
+- Commit on the branch HEAD is on; to keep a point of history, tag it (see
+  "Backup tags stay local") instead of branching off it.
+- Each command that makes a branch counts: `git branch <name>`,
+  `git checkout -b`, `git switch -c`, `git worktree add -b`, and the like.
+- A push that names a branch the remote lacks creates it there; hence a push
+  goes only to a branch the remote already has (the one the local branch
+  tracks, else the remote's branch of the same name). When the remote has
+  neither, ask which existing branch to push to; "push the branch" is no ask
+  for a new remote branch.
+
 ## Git commit messages
 
 This rule-set targets the readability of `git log --oneline` across
@@ -376,6 +392,10 @@ latest of the two wins.
   commit, never into a commit at or below the limit.
 - While the rule-set is off, a change folds into the commit that added the
   file, no matter how old, or into the commit the prompt names.
+- A file that git has never tracked has no commit that added it. When a prompt
+  asks for it to be folded, it folds into the commit that added the files it
+  belongs with (its folder, package, or feature), under the same limit as the
+  bullets above. Without such a prompt, it stays out of every existing commit.
 
 ## A fold leaves every other commit's changes as they were
 
@@ -445,9 +465,13 @@ kinds of tag differently:
 
 - **Version tags** (`1.0.4`, `v2.3`, `1.1.1zh`, or a version number behind a
   fixed word such as `upstream-0.686`: names that are a version number) name a
-  release of the content. Re-point each to its rewritten equivalent, found by
-  message on HEAD's chain (`git tag -f <tag> <new-sha>`), and drop one whose
-  content was folded into another version.
+  release of the content. A rewrite that folds into a tagged commit, or into
+  one older than it, leaves the tag on the abandoned copy. Leave the tag there,
+  and ask the operator under `Still open` (see "Ask about abandoned version
+  tags under `Still open`" below). Once the operator says yes, re-point each to
+  its rewritten equivalent, found by message on HEAD's chain
+  (`git tag -f <tag> <new-sha>`), or to the commit the operator names, and drop
+  one whose content was folded into another version.
   - A version number may end in a pre-release suffix (`v5.10.0-rc3`,
     `2.1-beta1`, `1.0.0-alpha.2`), but only one from this list: `alpha`,
     `beta`, `rc`, `pre`, `preview` or `dev`, then an optional `.` and number.
@@ -476,6 +500,26 @@ kinds of tag differently:
   one pushed with its old and new hash on the remote. While that commit is not
   on the remote's main branch yet, the tag push waits for the operator's
   go-ahead, together with the branch's own push.
+
+### Ask about abandoned version tags under `Still open`
+
+Every version tag that a rewrite left on an abandoned commit gets one item in
+the reply's `Still open` list (see `non-stop.md`). The item repeats in every
+later end-of-work reply until the operator answers it. It reads:
+
+    Tag(s) got abandoned by folding past/into the commits:
+    <tag> <tag> <subject> <hash>
+    Should we move the tags to the new corresponding commits?
+
+- List each abandoned commit on a line of its own, with no indent. Begin the
+  line with the tags that name the commit, then the commit's subject, then its
+  short hash; hence the first line names no tag.
+- Write each tag and each hash in yellow: as inline code in a Markdown reply,
+  which the terminal shows highlighted, or as ANSI yellow (`\033[33m`) in plain
+  terminal output.
+- Show the subject (the commit message's first line) in full. Only a subject
+  longer than 225 characters is cut, to its first 225 characters plus `...`.
+- A marker tag never gets such an item.
 
 ## Backup tags stay local
 
@@ -536,9 +580,11 @@ still-dangling one.
   the rebase; silence just that path with `-c submodule.<sub-module>.ignore=all`
   (or set/unset the config around the whole operation). Other submodules' unstaged
   diffs are unrelated -- do not stage them into these commits.
-- The submodule's own VERSION tags broke the same way; re-point each to its live
-  message-equivalent (`git tag -f <tag> <live-sha>`); leave marker tags alone
-  (see "After a history rewrite, move version tags only"). Keep every rewrite LOCAL --
+- The submodule's own VERSION tags broke the same way; ask about them under
+  `Still open`, then re-point each to its live message-equivalent
+  (`git tag -f <tag> <live-sha>`) once the operator says yes; leave marker
+  tags alone (see "After a history rewrite, move version tags only"). Keep
+  every rewrite LOCAL --
   do not force-push without the operator's go-ahead. Where `git rebase -i` is
   unavailable, use the `filter-branch` form under "Non-interactive `rebase-date`".
 

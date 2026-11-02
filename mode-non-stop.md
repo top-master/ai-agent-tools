@@ -2,11 +2,23 @@
 
 The `be non-stop` keyword in a prompt turns on this mode for the whole
 task; `continue non-stop` (and `continue nonstop`) are aliases that turn it
-on the same way -- use one to resume the mode across turns. The word is only
-the trigger; these are the rules the run follows.
+on the same way -- use one to turn the mode on again after it ended (see "The
+mode lasts until the task ends"). The word is only the trigger; these are the
+rules the run follows.
 It builds on the `non-stop` mode: read `~/AGENT-tools/non-stop.md` and follow
 every rule in it (its "finish first, ask last" rules and the rest); this file
 only adds the decision-logging on top of them.
+
+## The mode lasts until the task ends, across every prompt that resumes it
+
+Once on, the mode holds for the rest of the task, across turns, until the user
+turns it off or gives a new, unrelated task. A prompt that only resumes the
+running work keeps the mode on, without the keyword:
+
+- a prompt that a tool hands in for the user, such as the job report that
+  `memory-watcher.sh` types in through `launch.sh`, or a background-task
+  notification;
+- the user's answer to a question of the run, or a status check.
 
 ## Decide on your own, and log every automatic decision in HTML
 

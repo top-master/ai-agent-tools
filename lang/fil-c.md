@@ -527,7 +527,10 @@ glibc build. A filc-light package must follow one of them, never invent a third:
   prefers a marked toolchain: it tries `/opt/fil`, `../fil-c-light`,
   `../filc-light`, `../../fil-c-light`, `../../filc-light`, then `../fil-c`,
   `../filc`, `../../fil-c`, `../../filc`, takes the first marked one, and only
-  when none is marked the first working Fil-C clang.
+  when none is marked the first working Fil-C clang. A clang counts as working
+  only once it builds a small C++ program (`bh_compile_check_cxx`, a pass cached
+  per compiler path and binary hash); hence a tree without libc++'s headers is
+  passed over.
 - `--no-download`, an internal flag like `--download` (`--help --internal`
   lists them), fetches no prebuilt toolchain (`--download` turns it back on):
   `--no-build` then fetches nothing, and the default build keeps the prebuilt
@@ -542,10 +545,16 @@ glibc build. A filc-light package must follow one of them, never invent a third:
   itself once the run's shell is gone.
 - `--no-build` alone only fetches it: with `--install` (the default, glibc) it
   installs it at `/opt/fil` in upstream's flat layout, through the package's
-  own `setup.sh --unattended` as root (replacing what `/opt/fil` held, as a
-  build's install does); with `--no-install`, `--musl`, or `--headless` with no
-  root at hand, it unpacks it into the tree as above. A foreign arch is skipped
-  either way, as its toolchain never runs here.
+  own `setup.sh --unattended` as root (over what `/opt/fil` holds, as a build's
+  install does); with `--no-install` it unpacks it into the tree as above. A
+  foreign arch is skipped either way, as its toolchain never runs here.
+- `--no-build --install` with `--musl` or `--cosmo` fetches the published
+  installer package of that libc (`optfil-<libc>-<ver>-linux-<arch>.xz`), the
+  one `--publish` uploads, and installs through it the way a build installs its
+  own: at `/opt/fil-<libc>`, unless the user answers to share `/opt/fil`. A
+  release without one gets the relocatable package (`filc-<ver>-linux-<arch>.xz`,
+  or `cosmo-filc-<ver>-linux-<arch>.xz`) and lays out its installer first. Such a toolchain never goes into the tree, whose
+  toolchain is glibc's; hence without `--install` it stops with an error.
 
 ### `build.sh`: the libc slice and `/opt/fil`
 
@@ -566,22 +575,28 @@ glibc build. A filc-light package must follow one of them, never invent a third:
       `*.mk` or `*.in`, `configure` and its inputs) configures it from scratch,
       as make tracks no flag those files set.
   - `--install` (alias `--setup`, the default) asks for the root password up
-    front and, once the entire build is done, puts `optfil-root/opt/fil` at
-    `/opt/fil` as root, replacing what it held. `--sync` whose regexp matches an
+    front, as later steps need it, and, once the entire build is done, puts `optfil-root/opt/fil` at
+    `/opt/fil` as root, over what it holds: an install only overwrites the
+    files it ships and empties no folder, hence a caller who wants it empty
+    empties it first. `--sync` whose regexp matches an
     `optfil-*` portion puts that portion's files there right after it builds.
     For this machine's arch only.
     - Under `--sync`, only what is needed reaches `/opt/fil`: after a build the
       portions this run built, after `--no-build` the package's portions the
       regexp matches. The layout lists each portion's files in
       `share/fil-c-light/portions/<keyword>.list`, shipped in the package. A
-      `/opt/fil` with no toolchain yet, or a package without those lists, is
-      replaced as a whole.
+      `/opt/fil` with no toolchain yet, or a package without those lists, gets
+      the whole package.
     - `--no-build --install` unpacks the downloaded package into a stage with no
-      root, then installs it the same way; it no longer empties `/opt/fil`
-      first nor runs the package's `setup.sh`.
-  - `--no-install` (alias `--no-setup`), a foreign arch, and `--headless`
-    without root (which prints a warning in `build-handler.sh`'s layout) leave
-    `/opt/fil` alone and only pack.
+      root, then installs it the same way, without the package's `setup.sh`.
+  - `--no-install` (alias `--no-setup`) and a foreign arch leave `/opt/fil`
+    alone and only pack.
+  - `--no-sudo`, and `--headless` with no root password at hand, ask for no
+    root and warn (in `build-handler.sh`'s layout): each install step that
+    needs root runs not at all, and its command goes into
+    `.filc-light-tools/root-steps.sh`, a script that does those steps with
+    `sudo`; the run's end names it. What those steps read stays for them (the
+    unpacked package, the installer). `--sudo` turns `--no-sudo` off again.
   - `optfil/` is upstream's v0.685 copy, trimmed to the toolchain, and is
     git-ignored. `build.sh` takes its kernel headers, `fix_clang.sh` and the
     packing scripts (`build_package.sh`, `build_finish.sh`, `setup.sh`) from it.
@@ -593,6 +608,25 @@ glibc build. A filc-light package must follow one of them, never invent a third:
 - `--cosmo` builds the cosmo slice from the optional submodule, like `--musl`
   in its own `<build folder>-cosmo` with the glibc folder's clang, and packs it
   as `cosmo-filc-<ver>-linux-<arch>.xz` (see "Optional cosmo").
+- Next to each such relocatable package, it packs an installer package of the
+  same toolchain, `optfil-<libc>-<ver>-linux-<arch>.xz` (`<libc>` is `musl` or
+  `cosmo`), and publishes it with the relocatable one. Both packages hold a
+  relocatable toolchain; only the installer differs:
+  - The relocatable package's `setup.sh` moves nothing: it patches the folder
+    it was unpacked in (rpaths and interpreters to `$PWD`).
+  - The installer package holds the toolchain as `fil.tar.xz` beside its own
+    `setup.sh`, which extracts it at `/opt/fil-<libc>`, over what that folder
+    holds, then runs the toolchain's `setup.sh` there. `--prefix=<dir>` picks
+    another folder. `/opt/fil` is glibc's; hence the installer takes it only
+    with `--share-opt-fil`, which `build.sh` passes once the user answered to
+    share it.
+  - That `setup.sh` is made from `3rd-party/automation/optfil-setup.sh.in`,
+    with the libc and the version filled in.
+  - A `--musl` or `--cosmo` install runs the installer package's `setup.sh`,
+    as root when the folder needs root.
+- `build.sh`'s `--install` steps live in `3rd-party/automation/bh-install.sh`,
+  which `build.sh` sources: where a toolchain installs, getting root, the
+  installer package, and installing through it.
 - Archives use upstream's names only. `--universal` still sets the clang's
   linkage but no longer appears in a name. `--no-publish` is the default.
 
@@ -690,6 +724,25 @@ A build that runs for hours never holds up work it does not read.
   differences may show.
 
 ### `build.sh`: what a package holds
+
+- The optfil package also carries GNU `ld` (binutils 2.47, `BINUTILS_VERSION`)
+  as `bin/ld.bfd`, hard-linked as `bin/ld`, with binutils' license, as upstream's
+  package ships `ld` too; the clang uses the `ld` beside it in `bin/` before the
+  one on `PATH`. It is the portion `optfil-ld`:
+  - `--nightly`, and `--ld` with any build, build it: a static binary made with
+    the host's GCC (the cross GCC for a foreign arch), into `optfil-ld/root/bin`
+    of the build folder. `./build.sh --only --ld` builds only it, for each arch
+    of `--archs`.
+  - Any other build takes it from the previous package of the arch
+    (`dist/optfil-<ver>-linux-<arch>.xz`, else the published one), unless the
+    build folder has one already; when neither holds one, it builds it, as
+    `--nightly` does.
+  - `--no-ld` never builds it; a package then ships no `ld` when nothing holds
+    one, with a warning. `--only` counts as `--no-ld`, unless `--ld` is given
+    too.
+  - A cross build gives binutils' build-time tools (bfd's `doc/chew`) the host's
+    GCC (`CC_FOR_BUILD`, with `-B/usr/bin/` for the host's linker) and takes
+    `--build` from that GCC, since the cross shims rename `uname` and `ld`.
 
 - Every package is a whole toolchain: the clang (`build/bin`,
   `build/lib/clang`), libc++'s headers (`build/include/c++/v1` and

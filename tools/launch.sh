@@ -174,11 +174,34 @@ start_claude_in() {
 }
 
 # Types `RESUME_TEXT` into Claude Code in the given tmux target, then presses
-# Enter.
+# Enter, again while the input box still holds the prompt: an Enter that
+# arrives while Claude Code still takes in a long text can be lost. It gives up
+# after 5 tries.
 type_prompt() {
     local target=$1
+    local tries=0
+    local marker
+    marker=$(printf '%s\n' "$RESUME_TEXT" | sed -n '/[^[:space:]]/{p;q;}' | cut -c1-40)
     tmux send-keys -t "$target" -l "$RESUME_TEXT"
-    tmux send-keys -t "$target" Enter
+    sleep 1
+    while [ "$tries" -lt 5 ]; do
+        tmux send-keys -t "$target" Enter
+        sleep 2
+        input_box_holds "$target" "$marker" || return 0
+        tries=$((tries + 1))
+    done
+}
+
+# Succeeds while the input box of Claude Code in the given tmux target holds
+# <text>: the lines between the last two horizontal rules of the screen.
+input_box_holds() {
+    local target=$1 text=$2
+    [ -n "$text" ] || return 1
+    tmux capture-pane -p -J -t "$target" 2>/dev/null | awk '
+        { lines[NR] = $0 }
+        /^[[:space:]]*──────────/ { prev = last; last = NR }
+        END { for (i = prev + 1; prev && i < last; ++i) { print lines[i] } }' \
+        | grep -qF -- "$text"
 }
 
 # Attaches to the given tmux session, through tmux.sh beside this script when

@@ -29,11 +29,13 @@ At least one of `--session-id` and `--pane` is required.
 
 - It types nothing until "Do you want to proceed?" shows in the pane, and waits
   a second for the screen to settle.
-- It hands the 30 lines above that question, down to the options, to
+- It hands the whole box of that question, from its top border down to the
+  options (the 30 lines above the question when no border shows), to
   `claude -p --effort <level> --tools ""` as data. The judging Claude has no
   tools, and answers SAFE only for a local, undoable action that it fully
-  understands: no push or upload, no deleting outside a build, cache, or
-  temporary folder, no history rewrite, no `sudo`, no system change.
+  understands: no push or upload, no deleting outside a build, cache,
+  temporary, or scratch output folder (such as a project's `todo/` folder), no
+  history rewrite, no `sudo`, no system change.
 - On SAFE, it presses the number of the option that reads exactly "Yes", once
   the same question still shows. It never picks "Yes, and don't ask again", nor
   any other option.

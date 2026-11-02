@@ -24,9 +24,9 @@
 #
 # It exits with the job's own exit code once the job ends, or with 3 once it
 # paused the job; launch.sh runs from the folder memory-watcher.sh was started
-# in, the session's project folder. Each prompt ends in "#: Result was, success",
-# "#: Result was, failure", or "#: Result was, reaching <n>% limit after <m>
-# minutes and <s> seconds".
+# in, the session's project folder. Each prompt starts with "#: ", and ends in
+# "Result was, success", "Result was, failure", or "Result was, reaching <n>%
+# limit after <m> minutes and <s> seconds".
 
 set -uo pipefail
 
@@ -105,15 +105,15 @@ elapsed_text() {
 # prompt file.
 write_base_context() {
     {
-        echo "memory-watcher.sh ran a job: \`$PROGRAM\` in \`$JOB_DIR\` (process tree under pid $JOB_PID, RAM limit ${LIMIT_PERCENT}%)."
+        echo "#: memory-watcher.sh ran a job: \`$PROGRAM\` in \`$JOB_DIR\` (process tree under pid $JOB_PID, RAM limit ${LIMIT_PERCENT}%)."
         echo "Its run folder is $STATE_DIR; read the job's own logs for what it did."
     } > "$STATE_DIR/prompt.txt"
 }
 
-# Ends the prompt with its "#: Result was, ..." line, then hands it to Claude
+# Ends the prompt with its "Result was, ..." line, then hands it to Claude
 # Code through launch.sh.
 hand_to_claude() {
-    echo "#: Result was, $1" >> "$STATE_DIR/prompt.txt"
+    echo "Result was, $1" >> "$STATE_DIR/prompt.txt"
     "$(dirname "$(readlink -f "$0")")/launch.sh" --find "$FIND_ID" \
         --resume "$SESSION_ID" --prompt-file "$STATE_DIR/prompt.txt" -- "${CLAUDE_OPTIONS[@]}" \
         < /dev/null

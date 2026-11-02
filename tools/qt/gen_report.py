@@ -148,7 +148,14 @@ def describe(config):
     return compiler, mode
 toolchains = [describe(c) for c, _ in configs.most_common()]
 filc_versions = sorted({m.group(1) for c, _ in toolchains for m in [re.search(r'Fil-C(?:-Light)? ([0-9.]+)', c)] if m})
-FILC = "Fil-C " + "/".join(filc_versions) if filc_versions else "Fil-C"
+# Names the toolchain in the title: Fil-C and its version when the logs name
+# it, else the compiler the logs name (such as "GCC 15.2.0").
+if filc_versions:
+    TOOLCHAIN = "Fil-C " + "/".join(filc_versions)
+    BUILT_WITH = f"the memory-safe {TOOLCHAIN} toolchain"
+else:
+    TOOLCHAIN = toolchains[0][0] if toolchains else "an unknown compiler"
+    BUILT_WITH = f"the native {TOOLCHAIN} toolchain"
 toolchain_text = " · ".join(f"{c}{(' · ' + m) if m else ''}" for c, m in toolchains) or "unknown toolchain"
 import time as _time
 run_span = ""
@@ -243,13 +250,13 @@ sections_html = "\n".join(sections)
 if tot_fail == 0:
     callout_html = f'''<div class="callout ok">
   <h3>Every test passes — 0 failures, 0 blacklisted</h3>
-  <div class="callout-row"><p>All {tot_tests} {MODULE} test binaries run to completion under {FILC} with no failing rows. The {tot_skip} skips below are deliberate: each names a specific environment or upstream limitation. The suite policy is fix-or-QSKIP — nothing is blacklisted.</p></div>
+  <div class="callout-row"><p>All {tot_tests} {MODULE} test binaries run to completion under {TOOLCHAIN} with no failing rows. The {tot_skip} skips below are deliberate: each names a specific environment or upstream limitation. The suite policy is fix-or-QSKIP — nothing is blacklisted.</p></div>
 </div>'''
 else:
     callout_html = ''
 
 HTML = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
-<title>XD {MODULE_TITLE} Suite · {FILC}</title>
+<title>XD {MODULE_TITLE} Suite · {TOOLCHAIN}</title>
 <style>
 :root {{
   --bg:#f4f6f8; --panel:#ffffff; --ink:#182028; --muted:#5a6b78; --line:#dde3e9;
@@ -361,8 +368,8 @@ footer {{ margin-top:48px; padding-top:16px; border-top:1px solid var(--line); c
 <div class="wrap">
 <header>
   <div class="eyebrow">Memory-safe rebuild · verification report</div>
-  <h1>XD {MODULE_TITLE} Test Suite under {FILC}</h1>
-  <p class="sub">Every <code>tests/auto/{MODULE}</code> test built with the memory-safe {FILC} toolchain and run on its own. This report lists every skip and every failure with its exact reason. Logs from {run_span}.</p>
+  <h1>XD {MODULE_TITLE} Test Suite under {TOOLCHAIN}</h1>
+  <p class="sub">Every <code>tests/auto/{MODULE}</code> test built with {BUILT_WITH} and run on its own. This report lists every skip and every failure with its exact reason. Logs from {run_span}.</p>
   <div class="toolchain">{esc(toolchain_text)}</div>
   <div class="controls"><button onclick="setAll(true)">Expand All</button><button onclick="setAll(false)">Collapse All</button></div>
 </header>

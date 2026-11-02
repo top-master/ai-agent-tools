@@ -35,6 +35,17 @@ pass that leaves the task done.
   enough". Do not hand back a half-done task with a list of questions in
   place of the missing work.
 
+## A prompt that a tool hands in continues the run
+
+A job report that `memory-watcher.sh` types in through `launch.sh`, a
+background-task notification, and any other prompt a tool hands in for the user
+belong to the run that started the job. They are no new task:
+
+- Keep every mode the run had: a `be non-stop` mode (see `mode-non-stop.md`)
+  stays on, and so does every rule file the run loaded.
+- Read the result, then go on with the task's next step in the same turn; the
+  report is a resume signal, never a reason to close the run with a summary.
+
 ## Run `tools/non-stop.sh` as the session's watcher
 
 At the start of a session's first task, start `~/AGENT-tools/tools/non-stop.sh`

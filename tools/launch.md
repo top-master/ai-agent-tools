@@ -19,7 +19,9 @@ launch.sh --help
   Claude Code. Pass the session id as `--find` too, to give each session a tmux
   session of its own.
 - `--prompt <text>`: type <text> into Claude Code once it is ready, then press
-  Enter.
+  Enter; while the input box (the lines between the last two horizontal rules
+  of the screen) still holds the text's first line, press Enter again, up to 5
+  times, 2 seconds apart.
 - `--prompt-file <file>`: the same with the text of <file>, for a long prompt
   or one whose characters are hard to pass as an argument.
 - `-- <claude option>...`: the options `claude` launches with, such as

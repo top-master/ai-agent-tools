@@ -1490,6 +1490,23 @@ and sorts by; hence each variant lists right next to the function it varies.
   front: `bh_<feature>_record` records the `<feature>` list, and is no variant
   of some `bh_record`.
 
+## Keep `build-handler.sh`'s comments short; its docs live in `build-handler.md`
+
+Every run sources `tools/build-handler.sh`, and so does every sub-shell build
+it starts (a dependency's own `build.sh`); hence the script keeps its comments
+short, and what a reader needs lives in `tools/build-handler.md`.
+
+- A helper function's description goes into the md, under a section for its
+  kind of helper (such as "Clean helpers"); the function keeps only an
+  `# Args: <args>` line, and none when it takes no argument.
+- A list that grows with the features (the flags, the hook stages, the
+  variables a run passes on) lives in the md alone; the code points there with
+  one line, such as `# build-handler.md lists the flags.`.
+- A comment inside a function body that explains how its logic works stays
+  where it is (see `comment.md`, "Removing the comments of a symbol removes its
+  doc-comment only").
+- Change the md in the same change as the code it describes.
+
 ## Never edit a `.prf`, `.pri`, `.conf` or build script while that tree builds
 
 Every Makefile qmake writes lists, as its own prerequisites, the `.pro` and
