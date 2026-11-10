@@ -21,7 +21,14 @@
 #   --firmware    [on in a virtual machine, else off]  purge linux-firmware,
 #                       which a virtual machine does not use.
 #   --claude      [on]  remove the Claude Code versions that neither
-#                       ~/.local/bin/claude names nor a process runs.
+#                       ~/.local/bin/claude names nor a process uses.
+#   --codex       [on]  remove the Codex releases that neither a package's
+#                       `current` link names nor a process uses, and Codex's
+#                       caches no process holds open; ~/.codex/auth.json and
+#                       the rest of ~/.codex stay.
+#   --tmp         [on]  remove the user's entries of /tmp that no process
+#                       uses, unchanged for `TMP_IDLE_MINUTES`, holding no
+#                       socket, other than the ones `tmp_kept` names.
 #   --rustup      [on]  remove rustup's downloads, temporary files and the
 #                       toolchains' documentation; Rust keeps working.
 #   --rust        [off] remove Rust itself: ~/.rustup and ~/.cargo.
@@ -52,8 +59,13 @@ JOURNAL_MAX=10M
 # The journald.conf drop-in that holds the cap.
 JOURNAL_DROP_IN=/etc/systemd/journald.conf.d/50-free-disk.conf
 
+# The minutes an entry of /tmp stays unchanged before `--tmp` may remove it;
+# hence a run that is about to use its folder again keeps it.
+TMP_IDLE_MINUTES=60
+
 # The actions, in the order they run.
-ACTIONS="journal apt kernels firmware claude rustup rust fil-c vpn php"
+ACTIONS="journal apt kernels firmware claude codex tmp rustup rust fil-c vpn
+    php"
 
 # The actions that change the system, hence need root.
 ROOT_ACTIONS="journal apt kernels firmware php"
@@ -144,6 +156,28 @@ run_firmware() {
     echo "firmware: linux-firmware purged"
 }
 
+# Lists in `PATHS_IN_USE`, once per run, every path a process uses: the
+# program it runs, its working folder, and each file it holds open or maps.
+# As root it sees every process; else only the user's own.
+load_paths_in_use() {
+    local pid
+    if [ -n "${PATHS_IN_USE+set}" ]; then
+        return 0
+    fi
+    PATHS_IN_USE="$(for pid in /proc/[0-9]*; do
+        readlink "$pid/exe" "$pid/cwd" "$pid"/fd/* 2>/dev/null
+        awk 'NF >= 6 && $6 ~ /^\// {print $6}' "$pid/maps" 2>/dev/null
+    done | sed 's/ (deleted)$//' | sort -u)"
+}
+
+# Tells whether a process uses <path> or anything under it (see
+# `load_paths_in_use`).
+in_use() {   # $1 = path
+    load_paths_in_use
+    printf '%s\n' "$PATHS_IN_USE" | awk -v p="$1" \
+        '$0 == p || index($0, p "/") == 1 {found = 1; exit} END {exit !found}'
+}
+
 # Removes each Claude Code version that neither the `claude` launcher names
 # nor a running process uses.
 run_claude() {
@@ -152,14 +186,86 @@ run_claude() {
         echo "claude: no versions folder"
         return 0
     fi
-    keep="$(readlink -f "$USER_HOME/.local/bin/claude" 2>/dev/null)
-$(ls -l /proc/[0-9]*/exe 2>/dev/null | grep -o "$versions/[^ ]*")"
+    keep="$(readlink -f "$USER_HOME/.local/bin/claude" 2>/dev/null)"
     for dir in "$versions"/*; do
-        if ! printf '%s\n' "$keep" | grep -qxF "$dir"; then
+        if [ "$dir" != "$keep" ] && ! in_use "$dir"; then
             rm -rf -- "$dir"
             echo "claude: removed ${dir##*/}"
         fi
     done
+}
+
+# Removes the Codex releases of each package (`~/.codex/packages/<name>`)
+# that neither its `current` link names nor a process uses, skipping a
+# package whose install lock a running install holds; then the caches that no
+# process holds open. The login (`auth.json`) and the sessions stay.
+run_codex() {
+    local codex="$USER_HOME/.codex" package keep release path
+    if [ ! -d "$codex" ]; then
+        echo "codex: not installed"
+        return 0
+    fi
+    for package in "$codex"/packages/*/; do
+        package="${package%/}"
+        if [ -e "$package/install.lock" ] \
+            && ! flock -n "$package/install.lock" true 2>/dev/null
+        then
+            echo "codex: kept ${package##*/}, which an install holds"
+            continue
+        fi
+        keep="$(readlink -f "$package/current" 2>/dev/null)"
+        for release in "$package"/releases/*; do
+            if [ -d "$release" ] && [ "$release" != "$keep" ] \
+                && ! in_use "$release"
+            then
+                rm -rf -- "$release"
+                echo "codex: removed ${package##*/} ${release##*/}"
+            fi
+        done
+    done
+    for path in "$codex"/cache/* "$codex/models_cache.json"; do
+        if [ -e "$path" ] && ! in_use "$path"; then
+            rm -rf -- "$path"
+            echo "codex: removed ${path#"$codex"/}"
+        fi
+    done
+}
+
+# Tells whether `--tmp` always keeps the entry <name> of /tmp: a hidden one
+# (the X11 and ICE sockets), a service's private folder, and the runtime
+# folders of tools that make them once and expect them while they run
+# (Claude Code, Codex, D-Bus, tmux, ssh, and Qt's `runtime-<user>`).
+tmp_kept() {   # $1 = name
+    case "$1" in
+        .*|systemd-private-*|snap-private-tmp) return 0 ;;
+        claude-*|cc-*|codex-*|dbus-*|tmux-*|ssh-*|runtime-*) return 0 ;;
+    esac
+    return 1
+}
+
+# Removes each entry of /tmp that the user owns and no longer needs: no
+# process uses it, nothing in it changed for `TMP_IDLE_MINUTES`, and it holds
+# no socket, which a running service listens on.
+run_tmp() {
+    local entry name count=0
+    for entry in /tmp/*; do
+        name="${entry##*/}"
+        if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
+            continue
+        fi
+        if tmp_kept "$name" \
+            || [ "$(stat -c %U "$entry" 2>/dev/null)" != "$USER_NAME" ] \
+            || [ -n "$(find "$entry" -mmin "-$TMP_IDLE_MINUTES" -print -quit \
+                2>/dev/null)" ] \
+            || [ -n "$(find "$entry" -type s -print -quit 2>/dev/null)" ] \
+            || in_use "$entry"
+        then
+            continue
+        fi
+        rm -rf -- "$entry"
+        count=$((count + 1))
+    done
+    echo "tmp: removed $count entries"
 }
 
 run_rustup() {

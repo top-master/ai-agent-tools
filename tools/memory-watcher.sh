@@ -8,6 +8,7 @@
 #   memory-watcher.sh --path=<program> --id=<id> [--pwd=<dir>]
 #                     [--limit-percent=<n>] [--session-id=<session-id>]
 #                     [--claude-option=<option>]... [-- <argument>...]
+#   memory-watcher.sh --wait[=<run folder>] [--id=<id>]
 #
 #   --path=<program>        the job to run, with the arguments after `--`.
 #   --pwd=<dir>             the folder the job runs in (default: this one).
@@ -20,6 +21,11 @@
 #   --claude-option=<opt>   an option `claude` launches with, such as
 #                           --dangerously-skip-permissions; give it once per
 #                           option.
+#   --wait[=<run folder>]   instead of a job, wait for the watcher of that
+#                           run folder (else of the newest run of --id) to
+#                           end, then print its prompt; run as a Claude Code
+#                           background task, it keeps the watcher from
+#                           typing that prompt into the session.
 #   --help                  print this usage.
 #
 # It exits with the job's own exit code once the job ends, or with 3 once it
@@ -51,6 +57,16 @@ STATE_DIR=""
 
 # Lets the pause prompt say how long the job ran; set as the job starts.
 JOB_START=0
+
+# Picks the waiting mode, and the run folder it waits on (empty for the
+# newest run of --id); set from --wait.
+WAIT_MODE=false
+WAIT_DIR=""
+
+# Holds the run folders of every run, one per watcher.
+STATE_ROOT=${XDG_CACHE_HOME:-$HOME/.cache}/memory-watcher
+
+. "$(dirname "$(readlink -f "$0")")/lib/claude-session.sh"
 
 # MARK: Helpers.
 
@@ -110,10 +126,43 @@ write_base_context() {
     } > "$STATE_DIR/prompt.txt"
 }
 
+# Prints the start time of the given process (field 22 of its stat file),
+# which tells it apart from a later process that reuses its pid.
+process_start() {
+    sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{ print $20 }'
+}
+
+# Succeeds when the given process is a descendant of the given ancestor.
+descends_from() {
+    local pid=$1
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+        if [ "$pid" = "$2" ]; then
+            return 0
+        fi
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    done
+    return 1
+}
+
+# Succeeds while the process that `--wait` registered in the run folder still
+# runs as a background task of the Claude Code session `SESSION_ID`: that
+# session then gets the result from it, and needs no typed prompt.
+session_waits() {
+    local pid start claude_pid
+    [ -f "$STATE_DIR/waiter" ] || return 1
+    read -r pid start < "$STATE_DIR/waiter" || return 1
+    [ -n "$pid" ] && [ "$(process_start "$pid")" = "$start" ] || return 1
+    claude_pid=$(claude_session_pid "$SESSION_ID") || return 1
+    descends_from "$pid" "$claude_pid"
+}
+
 # Ends the prompt with its "Result was, ..." line, then hands it to Claude
-# Code through launch.sh.
+# Code through launch.sh, unless the session waits on this run already.
 hand_to_claude() {
     echo "Result was, $1" >> "$STATE_DIR/prompt.txt"
+    if session_waits; then
+        return 0
+    fi
     "$(dirname "$(readlink -f "$0")")/launch.sh" --find "$FIND_ID" \
         --resume "$SESSION_ID" --prompt-file "$STATE_DIR/prompt.txt" -- "${CLAUDE_OPTIONS[@]}" \
         < /dev/null
@@ -159,6 +208,47 @@ pause_job() {
     exit 3
 }
 
+# MARK: Wait.
+
+# Prints the newest run folder of `FIND_ID` whose watcher still runs; waits up
+# to 10 seconds for one, as the watcher may still be starting.
+newest_live_run() {
+    local dir pid
+    for _ in $(seq 1 20); do
+        for dir in $(ls -td "$STATE_ROOT/$(printf '%s' "$FIND_ID" | tr '/.:' '___')"-*/ 2>/dev/null); do
+            pid=$(cat "$dir/watcher.pid" 2>/dev/null)
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                echo "${dir%/}"
+                return 0
+            fi
+        done
+        sleep 0.5
+    done
+    return 1
+}
+
+# Registers this process in the run folder, waits for its watcher to end,
+# then prints the prompt it wrote and exits with the job's exit code (3 for a
+# paused job).
+wait_for_watcher() {
+    local pid status
+    if [ -z "$WAIT_DIR" ]; then
+        [ -n "$FIND_ID" ] || die "--wait needs a run folder or --id=<id>"
+        WAIT_DIR=$(newest_live_run) || die "no running watcher for --id=$FIND_ID"
+    fi
+    STATE_DIR=$WAIT_DIR
+    pid=$(cat "$STATE_DIR/watcher.pid" 2>/dev/null) \
+        || die "no watcher in $STATE_DIR"
+    echo "$$ $(process_start "$$")" > "$STATE_DIR/waiter"
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep 5
+    done
+    echo "exit=$(cat "$STATE_DIR/job.status" 2>/dev/null || echo paused)"
+    cat "$STATE_DIR/prompt.txt" 2>/dev/null
+    status=$(cat "$STATE_DIR/job.status" 2>/dev/null || echo 3)
+    exit "$status"
+}
+
 # MARK: Main.
 
 while [ "$#" -gt 0 ]; do
@@ -169,6 +259,8 @@ while [ "$#" -gt 0 ]; do
         --id=*) FIND_ID=${1#--id=} ;;
         --session-id=*) SESSION_ID=${1#--session-id=} ;;
         --claude-option=*) CLAUDE_OPTIONS+=("${1#--claude-option=}") ;;
+        --wait) WAIT_MODE=true ;;
+        --wait=*) WAIT_MODE=true; WAIT_DIR=${1#--wait=} ;;
         --) shift; break ;;
         -h|--help) print_usage; exit 0 ;;
         *) print_usage >&2; die "unknown option: $1" ;;
@@ -176,6 +268,9 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
+if $WAIT_MODE; then
+    wait_for_watcher
+fi
 [ -n "$PROGRAM" ] || die "--path=<program> is required"
 [ -n "$FIND_ID" ] || die "--id=<id> is required"
 [[ $LIMIT_PERCENT =~ ^[0-9]+$ ]] && [ "$LIMIT_PERCENT" -le 100 ] \
@@ -184,12 +279,14 @@ done
 : "${SESSION_ID:=$FIND_ID}"
 
 # Kept out of /tmp, which free-memory.sh sweeps.
-STATE_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/memory-watcher/$(printf '%s' "$FIND_ID" | tr '/.:' '___')-$(date +%Y%m%d-%H%M%S)
+STATE_DIR=$STATE_ROOT/$(printf '%s' "$FIND_ID" | tr '/.:' '___')-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
 mkfifo "$STATE_DIR/control" || die "cannot create $STATE_DIR/control"
 # Lets an agent end this watcher and its helper shell together, before the job
 # (see memory-watcher.md).
 ps -o pgid= -p "$$" | tr -d ' ' > "$STATE_DIR/watcher.pgid"
+# Lets `--wait` find this watcher.
+echo "$$" > "$STATE_DIR/watcher.pid"
 
 # Starts the job under a parent shell that waits for a target pid on the
 # control pipe, then becomes gdb on it (see pause_job).

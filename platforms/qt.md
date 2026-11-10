@@ -699,6 +699,18 @@ piece of work.
 
 ## Testing
 
+### Formatter cases use invented code
+
+For formatter fixtures and test cases, write invented code with arbitrary,
+appropriate names that reproduces each reported behavior. Keep the relevant
+syntax and layout, and avoid copying the user's source code into the tests.
+
+### Format tool outputs use forward slashes
+
+Output paths from the format tool (diagnostics, prompt files, usage guides,
+templates, and unit tests) must always use forward slashes (`/`), never `\` or
+`\\`.
+
 Everything about writing, marking, building, and running tests lives in the
 subsections below.
 
@@ -873,15 +885,19 @@ written under the checkout.
   qnetworkreply source dir, so `tests/.../upload/qnetworkaccess-putToFtp-*` piled up
   and got `git add`ed. Fix was to route `/qtest/upload` to `QDir::tempPath()/
   server-dummy-ftp-<pid>`, removed on SIGTERM -- not a `.gitignore`.)
-- When the helper needs its `--folder` **itself** to be writable (not just a separate
-  scratch) -- e.g. a live config file the server rewrites and the test edits between
-  cases -- make `QFINDTESTDATA` resolve to a writable copy instead of the source:
-  `QFINDTESTDATA` prefers the test binary's own directory (the build tree) over the
-  source tree, so COPY the fixture data next to the binary and the `--folder` then
-  resolves to that writable build-dir copy -- the checked-in fixture
-  (`server-config.ini`, ...) is never touched. The `.pro` wiring for that copy (a
-  `COPIES` entry for read-only fixtures, `copyFileLater` for a file the run mutates, the
-  `$$OUT_PWD/..` destination) lives in `lang/qmake.md`'s Testing section.
+- A fixture the test only reads is found where it lies, with
+  `QFINDTESTDATA("<name>")`; it needs no copy. `QFINDTESTDATA` tries, in order:
+  the test binary's folder, the installed tests path, then the folder of the
+  source file that calls it. Hence name the fixture relative to that `.cpp`: a
+  fixture beside it is `"<fixture>.ini"`, and one in the parent of a `test/`
+  subfolder is `"../<fixture>.ini"`. A copy beside the binary wins that search;
+  hence a needless one hides the checked-in file once the two differ.
+- A fixture the test or its helper changes -- e.g. a live config the server
+  rewrites and the test edits between cases -- is copied, so that the checked-in
+  file is never written: at run time into a `QTemporaryDir` (`QFile::copy()` of
+  the `QFINDTESTDATA` path, or written there through the helper's editor), or,
+  when it takes repeated changes across the run, beside the binary by the build
+  (the `.pro` side lives in `lang/qmake.md`'s Testing section).
 - If `git status`/`git diff` shows generated files under `tests/`, the writer is
   aimed at the wrong place -- **fix the writer**, do not paper over it with a
   `.gitignore` (that just hides the leak and still writes junk on every run), and
@@ -1278,6 +1294,11 @@ For a translation-unit or global object with static storage -- a cache, a
 registry, a lazily-built table -- use `Q_GLOBAL_STATIC(Type, name)`. Do NOT
 hand-roll a function-local static (`static T &get() { static T t; return t; }`),
 and do NOT use a bare file-scope `static T t;`.
+
+Use `Q_GLOBAL_STATIC` for a lazily allocated object even when a function-local
+static pointer would keep it alive until process exit. Handle access during
+shutdown through the global's lifetime and destruction checks instead of
+replacing it with a leaked function-local allocation.
 
     Q_GLOBAL_STATIC(QVector<QSharedPointer<Foo> >, fooRegistry)
     // On XD, the accessor returns a QRef:

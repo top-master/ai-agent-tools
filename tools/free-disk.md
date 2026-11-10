@@ -24,7 +24,11 @@ Each action has an `--<action>` and a `--no-<action>` option.
 | `--firmware` | on in a virtual machine | `linux-firmware`, which a \
   virtual machine does not use |
 | `--claude` | on | the Claude Code versions that neither \
-  `~/.local/bin/claude` names nor a process runs |
+  `~/.local/bin/claude` names nor a process uses |
+| `--codex` | on | the Codex releases that neither a package's `current` \
+  link names nor a process uses, and Codex's caches no process holds open |
+| `--tmp` | on | the user's entries of `/tmp` that no process uses, \
+  unchanged for an hour and holding no socket |
 | `--rustup` | on | rustup's downloads, temporary files and the \
   toolchains' documentation; Rust keeps working |
 | `--rust` | off | Rust itself: `~/.rustup` and `~/.cargo` |
@@ -64,6 +68,16 @@ Root:
   prebuilt toolchain again, and without `3rd-party/fil-c-llvm` a
   `--nightly`, `--cosmo` or `--publish-git` run needs `git submodule update
   --init 3rd-party/fil-c-llvm` first.
+- A process uses a path when it runs the program there, works in that folder,
+  or holds open or maps a file under it. As root the script sees every
+  process; with `--no-sudo` only the user's own.
+- `--codex` keeps `~/.codex/auth.json` (the login), the sessions and the rest
+  of `~/.codex`. It skips a package whose `install.lock` an update holds.
+  Codex fetches the removed caches again when it needs them.
+- `--tmp` always keeps the hidden entries, the `systemd-private-*` folders,
+  `snap-private-tmp`, and the runtime folders of tools that may expect them
+  while they run (`claude-*`, `cc-*`, `codex-*`, `dbus-*`, `tmux-*`, `ssh-*`,
+  `runtime-*`). It leaves the entries of other users alone.
 - It prints the free space of `/` before and after.
 - `--sudo=<password>` shows the password in the process list while the script
   starts, and in the shell's history.

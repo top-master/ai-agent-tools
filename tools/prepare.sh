@@ -47,6 +47,80 @@ SELF=$(readlink -f "$0")
 AGENT_TOOLS=$(dirname "$(dirname "$SELF")")
 PARENT=$(dirname "$AGENT_TOOLS")
 
+# ── Windows (Git Bash / MSYS2) fast path ────────────────────────────
+# None of the group, permission, merge, or symlink logic applies on
+# Windows; all we need is to drop the AGENTS.md template into each
+# agent's global config folder and (optionally) disable the left-arrow
+# Claude gesture. Detect MSYS/MinGW by $OSTYPE or uname and handle
+# everything here so the Linux-only remainder is never reached.
+case "${OSTYPE:-}" in
+  msys*|mingw*|cygwin*) _win=1 ;;
+  *)
+    case "$(uname -s 2>/dev/null)" in
+      MINGW*|MSYS*|CYGWIN*) _win=1 ;;
+      *) _win= ;;
+    esac ;;
+esac
+
+if [ -n "${_win:-}" ]; then
+  home=$HOME
+  template=$AGENT_TOOLS/tools/template-AGENTS.md
+  if [ ! -f "$template" ]; then
+    echo "prepare.sh: template not found: $template" >&2
+    exit 1
+  fi
+
+  mkdir -p "$home/.claude" "$home/.codex" "$home/.gemini/config"
+  cp "$template" "$home/.claude/AGENTS.md"
+  cp "$template" "$home/.codex/AGENTS.md"
+  cp "$template" "$home/.gemini/config/AGENTS.md"
+  echo "prepare.sh: installed AGENTS.md into ~/.claude, ~/.codex, and ~/.gemini/config"
+
+  # Make ~/AGENT-tools point at the real folder (this script's
+  # grandparent) via a directory junction, unless it already does.
+  # Junctions work without admin, unlike symbolic links.
+  _link=$home/AGENT-tools
+  _target_resolved=$(readlink -f "$AGENT_TOOLS" 2>/dev/null || echo "$AGENT_TOOLS")
+  if [ -e "$_link" ] || [ -L "$_link" ]; then
+    _link_resolved=$(readlink -f "$_link" 2>/dev/null || echo "$_link")
+    if [ "$_link_resolved" = "$_target_resolved" ]; then
+      echo "prepare.sh: ~/AGENT-tools already points to $AGENT_TOOLS"
+    else
+      echo "prepare.sh: ~/AGENT-tools exists but does not point to $AGENT_TOOLS; leave it or merge by hand" >&2
+    fi
+  else
+    cmd //c "mklink /J \"$(cygpath -w "$_link")\" \"$(cygpath -w "$AGENT_TOOLS")\"" >/dev/null \
+      && echo "prepare.sh: linked ~/AGENT-tools -> $AGENT_TOOLS (junction)"
+  fi
+
+  # Disable the left-arrow agents gesture in Claude Code.  Pure
+  # bash/sed/awk — no python or node required.
+  _claude_json=$home/.claude.json
+  if [ ! -f "$_claude_json" ]; then
+    printf '{\n  "leftArrowOpensAgents": false\n}\n' > "$_claude_json"
+    echo "prepare.sh: turned off the left-arrow agents view in $_claude_json"
+  elif grep -q '"leftArrowOpensAgents"[[:space:]]*:[[:space:]]*false' "$_claude_json"; then
+    :  # already disabled — nothing to do
+  else
+    _tmp=$_claude_json.prepare-tmp
+    if grep -q '"leftArrowOpensAgents"' "$_claude_json"; then
+      # Key present with a non-false value — flip it.
+      sed 's/\("leftArrowOpensAgents"[[:space:]]*:\)[^,}]*/\1 false/' \
+        "$_claude_json" > "$_tmp" && mv "$_tmp" "$_claude_json"
+    else
+      # Key absent — insert before the closing brace.
+      awk '/^[[:space:]]*\}[[:space:]]*$/ && !done {
+        print "  ,\"leftArrowOpensAgents\": false"; done=1
+      } { print }' "$_claude_json" > "$_tmp" && mv "$_tmp" "$_claude_json"
+    fi
+    echo "prepare.sh: turned off the left-arrow agents view in $_claude_json"
+  fi
+
+  echo "prepare.sh: done (Windows)"
+  exit 0
+fi
+# ── end Windows fast path ───────────────────────────────────────────
+
 if [ "$(id -u)" -ne 0 ]; then
   echo "prepare.sh: must run as root (it changes group membership and permission bits); use sudo" >&2
   exit 1
@@ -319,6 +393,16 @@ done
 # disable_left_arrow_agents).
 for u in "${users[@]}"; do
   disable_left_arrow_agents "$u"
+done
+
+for u in "${users[@]}"; do
+  home=$(home_of "$u") || continue
+  su -s /bin/sh "$u" -c '
+    mkdir -p "$1/.claude" "$1/.codex" "$1/.gemini/config" &&
+    cp "$2" "$1/.claude/AGENTS.md" &&
+    cp "$2" "$1/.codex/AGENTS.md" &&
+    cp "$2" "$1/.gemini/config/AGENTS.md"
+  ' sh "$home" "$AGENT_TOOLS/tools/template-AGENTS.md" || exit 1
 done
 
 # Hand the folder itself to the group read-write, and set the setgid

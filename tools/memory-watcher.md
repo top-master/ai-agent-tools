@@ -12,6 +12,7 @@ Claude Code its result the same way.
 memory-watcher.sh --path=<program> --id=<id> [--pwd=<dir>]
                   [--limit-percent=<n>] [--session-id=<session-id>]
                   [--claude-option=<option>]... [-- <argument>...]
+memory-watcher.sh --wait[=<run folder>] [--id=<id>]
 memory-watcher.sh --help
 ```
 
@@ -27,6 +28,16 @@ memory-watcher.sh --help
   Code session to resume; the default is the `--id` value.
 - `--claude-option=<option>`: an option `claude` launches with, such as
   `--dangerously-skip-permissions`; give it once per option.
+- `--wait[=<run folder>]`: runs no job; waits for the watcher of that run
+  folder, else of the newest run of `--id` whose watcher runs (up to 10 seconds
+  for one to start), to end. It then prints `exit=<code>` (`paused` for a
+  paused job) and the prompt, and exits with the job's exit code, or 3.
+  - It registers its own pid in the run folder (`waiter`, with the process's
+    start time). While that process runs as a descendant of the Claude Code
+    session `--session-id` names, the watcher hands the prompt to nobody:
+    the session reads it from that background task. Once Claude Code stopped
+    the task, or the waiting process runs outside that session, the watcher
+    types the prompt through `launch.sh` as before.
 
 When it pauses a job, it writes into
 `~/.cache/memory-watcher/<id>-<date>-<time>/`:
@@ -83,14 +94,16 @@ When a long job may run the box short of RAM, an agent runs it through
   < /dev/null &`), never as a background task of its own: Claude Code may stop
   its background shells when memory runs short, and a detached watcher and job
   live on through that.
-- Then attach ONE background waiter to the watcher's pid (the attach shape of
-  `~/AGENT-tools/waiter.md`), which prints the job's summary once the watcher
-  ends. When Claude Code stops that waiter, the job still runs; attach a new
-  waiter instead of starting the job again.
-- Take the watcher's pid from the run folder's `watcher.pgid`
-  (`~/.cache/memory-watcher/<id>-<date>-<time>/`), never from `$!`: `$!` names
-  `setsid`, which forks the watcher and exits at once, hence a waiter on it
-  reports the end right away while the job runs on.
+- Then run ONE background task, `memory-watcher.sh --wait --id=<id>` (with the
+  same `--id`), from the same folder: it waits for that watcher, and once it
+  ends prints the job's result into the session. While that task runs, the
+  watcher types nothing into the session. When Claude Code stops the task,
+  the job still runs; start a new `--wait` task instead of starting the job
+  again.
+- Never wait on `$!` of the detached start: it names `setsid`, which forks the
+  watcher and exits at once, hence a wait on it ends right away while the job
+  runs on. `--wait` reads the watcher's own pid from the run folder
+  (`watcher.pid`, under `~/.cache/memory-watcher/<id>-<date>-<time>/`).
 - Start it from the session's project folder, with this session's id as `--id`
   (the name of its transcript, `~/.claude/projects/*/<id>.jsonl`) and the
   options the session runs with as `--claude-option` (such as

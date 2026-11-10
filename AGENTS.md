@@ -9,6 +9,21 @@ loaded by every consumer's redirect `AGENTS.md`. Path-scoped sections
 at the bottom (see *Scope* → `# Dir: <path>`) hold rules that apply
 only to a specific sub-folder of a consumer.
 
+## Read every rule file without truncation
+
+Read this file and every rule file it loads in full before relying on their
+rules. When tool output is truncated, read the missing text in smaller,
+overlapping ranges and verify that the ranges cover the entire file. Do not
+act on a partial read.
+
+For example, get the line count with `wc -l ~/AGENT-tools/AGENTS.md`, then
+read one range per tool call:
+
+    sed -n '1,100p' ~/AGENT-tools/AGENTS.md
+
+Continue with `95,194p`, `189,288p`, and overlapping ranges through the last
+line. If a range is truncated, split it into smaller ranges and read each one.
+
 ## Every rule file you open stays loaded all session
 
 The instant you read any `.md` under `~/AGENT-tools/` — this file, a
@@ -392,6 +407,30 @@ the `.md` body.
   body, this one strips the request's time-and-blame framing out of
   it. Both leave a rule that reads as a timeless instruction.
 
+## Read background command output only after completion
+
+When a command runs in the background, do not fetch, upload, or poll its
+intermediate output just to watch its progress. Continue independent work and
+inspect the command's final result after it finishes. Read intermediate output
+only when it is necessary to respond to an error, a request for input, or a
+user request for the command's current output.
+
+## Every statement is an instruction
+
+Treat every user statement or directive as a direct instruction to achieve an outcome, unless the sentence ends with a question mark (`?`) or falls under the "I think" rule. 
+
+When the user states a desired state, points out an error, or describes an unmet expectation, treat it as an instruction to fix the issue or fulfill the expectation.
+You must check the current state and carry out any remaining work to reach the requested outcome.
+
+Examples of implicit instructions include:
+* **Statements of error:** "Which is wrong since `MY_MACRO` shall be used..." is an instruction to fix the error and use the macro, not an observation to be agreed with.
+* **Unmet expectations:** "I see that `myFunc` is not in the `my-other-file.cpp` file..." is an instruction to move or add the symbol to fulfill that expectation.
+* **Desired conditions:** Stating how something "should be" (even when it follows a question about the current state) directs you to achieve that outcome rather than just answering the question.
+
+**Exceptions:**
+* **The "I think" Rule (Highest Priority):** If a statement includes "I think", it converts the instruction into an implicit question. This triggers the *"I think" asks you to check the stated points* rule below, which takes priority and dictates how to evaluate the belief and act on the outcome.
+* **Explicit Questions:** If a specific sentence or directive ends with a `?`, it is asking a question and should be answered accordingly.
+
 ## "I think" asks you to check the stated points
 
 When the user states a belief with "I think", check each point it states
@@ -739,6 +778,10 @@ AI agent must NOT change them unless the user explicitly asks for that change.
 
 ~/AGENT-tools/lang/qmake.md
 
+### About to take over a task the user first gave another agent, with the corrections the user sent that agent
+
+~/AGENT-tools/agents/take-over.md
+
 ## Any git work → read `git.md` first
 
 Whenever what you are about to DO touches a git repository in any way —
@@ -910,14 +953,14 @@ large build, a big test binary, a sweep of many tests), or starts again a job
 that Claude Code stopped for lack of memory, read
 `~/AGENT-tools/tools/memory-watcher.md` and run the job through
 `memory-watcher.sh` the way its "Running it from Claude Code" section says:
-detached, with one background waiter attached to the watcher's pid.
+detached, with one background `memory-watcher.sh --wait` task waiting on it.
 
 `tools/memory-watcher.md` is already in the always-on `Read now` list. Its
 steps are pulled up here as a hard gate, since a job started as a plain
 background task is the one Claude Code stops when memory runs short:
 
 - Start the watcher detached (`setsid nohup ... &`), never as a background
-  task of its own; only the waiter is a background task.
+  task of its own; only its `--wait` task is a background task.
 - Start it from the session's project folder, with this session's id as
   `--id`; hence a paused job hands its prompt back to this session.
 - Before starting, list the paused jobs of earlier runs, then resume or end
@@ -965,6 +1008,7 @@ The redirects (see the entry rule above for how each maps to a file):
 - `be non-stop`, `continue non-stop`, `continue nonstop`: `mode-non-stop.md`
 - `be clean-room`: `clean-room.md`
 - `docker`: `docker/docker.md`
+- `smart merge`, `smart-merge`: `tools/smart-merge.md`
 
 ## `be compat`, `extends`, or `be compatability` → see `compat.md`
 
@@ -1568,6 +1612,15 @@ code (any comment form: `//`, `///`, `/* */`, `/*! */`, `/** */`, and the doc
 comments on files, classes, methods, fields, or variables), read
 `~/AGENT-tools/comment.md` and follow every rule in it. This holds
 no matter what you are commenting or documenting.
+
+Codex agents must also load `~/AGENT-tools/agents/codex.md` and follow it for the
+whole session.
+
+AGY agents must also load `~/AGENT-tools/agents/agy.md` and follow it for the
+whole session.
+
+DeepSeek agents must also load `~/AGENT-tools/agents/deep-seek.md` and
+follow it for the whole session.
 
 `comment.md` is already in the always-on `Read now` list, yet its rules are the
 ones that keep slipping through. So a few of them are pulled up here, into the

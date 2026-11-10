@@ -31,6 +31,11 @@ it exists for: a process that was already started detached by something
 outside your control. If you launched it, you did not need `nohup` -- you
 needed one background task that runs it.
 
+Exception: a job that may run the machine short of RAM (a large build, a big
+test binary, a sweep of many tests) runs through `tools/memory-watcher.md`
+instead, started detached with one separate waiter, since Claude Code stops a
+background task when memory runs short.
+
 ## The mechanism this relies on
 
 A background task keeps running across turns, and when it ends the agent
@@ -48,12 +53,32 @@ to track and no way to report too early.
 
     # Run this whole block as ONE background task.
     <long-command> > run.log 2>&1
-    echo "exit=$?"
-    grep -c -i error run.log      # or whatever names the real outcome
-    tail -n 5 run.log
+    rc=$?
+    echo "exit=$rc"
+    ~/AGENT-tools/tools/filter-logs.sh run.log
 
 The agent starts this once, then goes on with other work; it is woken
 when the command has finished and the summary is ready.
+
+## Read the completed log
+
+Capture the command's full output in a log; do not stream it or fetch its
+intermediate output to watch progress. After the command ends, show its exit
+code and run `~/AGENT-tools/tools/filter-logs.sh <log>`. A report shorter
+than 100 lines is printed and removed by the script. For a longer report,
+the script prints `#: See report at "<path>"`; read that report. The script
+prints nothing while it processes the logs unless `--verbose` is passed.
+When those lines do not show the cause of a failure or warning, run
+`~/AGENT-tools/tools/filter-logs.sh --search <log>` to search the full log
+case-insensitively for `error` and `warning`, with 50 lines around each match.
+When those matches do not explain the result, use `--search --pattern <regexp>`
+with relevant terms, or inspect a specific range. Keep the full log for these
+follow-up reads; a search with no matches prints nothing and exits with
+status 1. Remove each retained report once you are done with it; keep the
+original log for any later reads.
+Pass several log paths to search them together: the report labels each file
+with matches and leaves files without matches out. The default view accepts
+several paths too and labels the last 50 lines of each file.
 
 ## Attach shape: for a process already running detached
 
@@ -67,7 +92,7 @@ test the loop needs:
     # ...then, as a background task:
     while kill -0 "$job" 2>/dev/null; do sleep 15; done
     echo "finished"
-    tail -n 5 run.log
+    ~/AGENT-tools/tools/filter-logs.sh run.log
 
 Capture the pid the moment you launch it (`$!`). Do not go looking for it
 afterward by a name pattern (see the pitfalls).
@@ -133,47 +158,9 @@ waiter has to be a background task.
   with a liveness check, or a `trap 'touch done.flag' EXIT`, so a crash
   before the touch still ends the wait -- an un-paired flag hangs exactly
   like the log-marker pitfall below).
-- **Gating the wait on a log string instead of on BOTH the string and the
-  process.** A loop that ends only when the log contains some success
-  marker (for example `grep -q "Totals"` on a test log, or
-  "BUILD SUCCESSFUL") never ends when the job CRASHES before printing that
-  marker -- it spins forever, and lingers as a stray shell long after the
-  real work is gone. **If you ever write `while ! grep -q <marker>; do
-  sleep; done`, that is the bug.** The fix is NOT to drop the grep -- a
-  marker is often exactly what you want to detect -- it is to end the loop
-  when EITHER the marker appears OR the process dies, so a crash before the
-  marker still stops it. Gate on both. The steps below are fragile (a lost
-  pid, a blocked pipe, or reaping at the wrong time each break it), so
-  follow this exact shape:
-
-      # 1. Launch so BOTH the pid AND the full output are captured, and
-      #    nothing is lost: redirect stdout+stderr to a log, background it,
-      #    and grab $! on the VERY NEXT line (before any other command can
-      #    overwrite $!). The output keeps flowing into run.log on its own.
-      mycmd --flags > run.log 2>&1 &
-      job=$!
-
-      # 2. Wait on BOTH conditions. kill -0 sends NO signal -- it just
-      #    succeeds while $job lives and fails once it is gone -- and it
-      #    never touches the process's output (that streams into run.log
-      #    independently, so the loop does not block or consume it). The
-      #    grep is a SECOND exit, layered on top, never the only one:
-      while kill -0 "$job" 2>/dev/null && ! grep -q "READY-OR-DONE" run.log; do
-          sleep 5
-      done
-
-      # 3. Reap and read. If the loop ended because the process EXITED,
-      #    `wait` returns its real exit code; if it ended on the marker
-      #    while the process is still up (e.g. a server that printed READY
-      #    and keeps running), DON'T wait for it -- just proceed. Read the
-      #    log for the summary only now, never as the loop's condition:
-      if ! kill -0 "$job" 2>/dev/null; then wait "$job"; rc=$?; else rc=0; fi
-      grep -E '^(Totals|FAIL|error:)' run.log; tail -n 5 run.log; echo "exit=$rc"
-
-  Better yet, avoid the marker entirely: use the run-the-job-inside-the-
-  waiter shape, where the summary line is the last thing the one task
-  prints, so the task ends exactly when the work ends -- no pid to track
-  and no marker to race.
+- **Gating the wait on a log string.** Wait for the process, not for text in
+  its log. A log marker may never appear, and reading intermediate output to
+  watch progress is unnecessary. Inspect the saved log after the process ends.
 - **Killing the job you are watching.** Do not `pkill`/`kill` by name
   pattern to "clean up" or to re-check a job -- a broad pattern matches
   the still-running job (and can match the agent itself, per the previous
@@ -181,19 +168,18 @@ waiter has to be a background task.
   useless result. If you used the run-the-job-inside-the-waiter shape
   there is nothing to kill; if you truly must stop a background task, stop
   it by the task handle the harness gave you, not by a name pattern.
-- **Reporting nothing you can act on.** Put the facts that decide the next
-  step into the summary: the exit code, an error count, the artifact that
-  should now exist, the last few log lines. That text is all the agent
-  sees when it wakes.
+- **Reporting nothing you can act on.** Report the exit code and the filtered
+  output or its report path when the job ends. Read any retained report, then
+  inspect an artifact or search the saved log when those lines do not settle
+  the result.
 
 ## Testing: what to record from a test-run log
 
-The waiter's summary is only as good as what it greps out of the log,
-and for a test binary the classic trap is recording the *count* but not
-*what failed* -- you then have to run the whole thing again to learn the
-row. In one pass capture all four: the totals line, the individual
-failure lines with their context, the crash/timeout markers, and the
-process exit code.
+Save the full test output, report the exit code and read the last 50 lines
+from the filtered report.
+If that does not identify a failure, search the saved log as described in
+[Read the completed log](#read-the-completed-log); do not rerun the test just
+to find its failure lines or their context.
 
 ### Qt / XD (QtTest)
 
@@ -214,21 +200,24 @@ Worse, a run can finish with **no `Totals` line at all**. Two ways:
   binary.
 
 A summary that keys off `Totals` (or, worse, a waiter that *waits* for
-it -- see the pitfalls) silently misses both. So always also record the
-**exit code** and grep the crash markers. The code is meaningful: QtTest
+it -- see the pitfalls) silently misses both. Record the **exit code**.
+The code is meaningful: QtTest
 returns the number of failed tests (capped at 255). `rc=0` *with* a
 `Totals` showing `0 failed` is the only clean result; `rc>0` with a
 `Totals` means that many real failures; `rc>0` with **no** `Totals`
 means a crash or watchdog-timeout -- read the tail and the panic markers
 to see where.
 
-A one-pass capture that loses nothing:
+A capture that keeps the full log:
 
     timeout 1700 ./tst_foo -nocrashhandler > run.log 2>&1; rc=$?
-    grep -E '^Totals' run.log | tail -1        # the count (ABSENT on crash/hang)
-    grep -E '^(FAIL!|XPASS|QFATAL)' run.log     # which rows went wrong (+ following Actual/Expected/Loc)
-    grep -cE 'filc panic|filc safety error|Received signal|ASSERT' run.log   # crash markers
     echo "rc=$rc"
+    ~/AGENT-tools/tools/filter-logs.sh run.log
+
+When needed, search the completed log for failure details and crash markers:
+
+    ~/AGENT-tools/tools/filter-logs.sh --search --pattern \
+        'FAIL!|XPASS|QFATAL|panic|safety error|Received signal|ASSERT' run.log
 
 XD/Fil-C specifics:
 - Pass `-nocrashhandler` so a crash dumps and exits instead of stalling
@@ -249,10 +238,8 @@ XD/Fil-C specifics:
   capturing the `FAIL!` detail, to pin the row before deciding
   fix-vs-skip.
 
-## When a stream of events fits better than a single wait
+## When individual events are requested
 
-If the need is one notification per occurrence (each error line, each CI
-step) rather than a single "it is done now", a per-line watcher fits
-better than this wait-once recipe. Use the streaming-monitor mechanism
-for that; use this waiter for "run it, and tell me the result once it has
-finished."
+When the user explicitly asks to watch individual events, use a streaming
+monitor for that request. Otherwise, wait for the process to finish and read
+its completed log as described above.

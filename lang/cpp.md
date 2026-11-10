@@ -4,6 +4,20 @@ Rules for writing and editing C++, layered on top of the active platform rules.
 On a Qt and/or XD platform, `platforms/qt.md` redirects here, so these rules
 apply to that work as well.
 
+## Qt and/or XD
+
+### Encode new flags with two set bits
+
+For a new `QFlags` type or other bit flags, give each independent flag the
+binary pattern `101`, shifted three positions for each successive flag. Thus
+`000000` has no flags and `101101` has both of the first two flags. A partial
+pattern such as `010000` indicates invalid data. A bit-membership check alone
+does not detect every invalid pattern; validate the full value when detection
+is needed.
+
+Apply this encoding to new flags. Change an existing flag type's values only
+when the user explicitly asks for those values to follow these flag rules.
+
 ## Lambdas: forbidden in the Qt/XD source-tree, limited elsewhere
 
 A lambda used as a signal's slot, or a lambda defined inside another lambda,
@@ -311,6 +325,12 @@ missing; writing it out costs nothing.
 
 - Exception: in a class or struct whose other in-body methods all leave
   `inline` out, a new method leaves it out too, to match them.
+- An inline method that overrides keeps its `inline`, too. MSVC 2010
+  rejects `override` (and Qt's `Q_DECL_OVERRIDE`) next to `inline` (error
+  C2216), a limit of that compiler rather than of the C++11 standard;
+  hence, where XD provides it, mark such a method `Q_DECL_OVERRIDE_IL`,
+  which is `Q_DECL_OVERRIDE` for an inline method and expands to nothing on
+  that compiler.
 - This governs code you add; do not sweep existing definitions for it.
 
 ## Inline only a short body: 5 lines, calling at most 5 out-of-line functions
@@ -372,6 +392,8 @@ global, or the class's own member at a glance.
   most of the existing classes keep. A class with several bases names its main
   one. The platform rules may place it after a macro that must open the class
   (see the platform file).
+- Keep an existing `super` typedef even when it is unused; do not remove it
+  as an unused declaration.
 - The two prefix rules below (`this->` and `super::`) apply to code in a
   header, and to every member of a class whose base is a template (such as a
   `QHash<...>`), wherever that member is defined. Elsewhere a base member keeps

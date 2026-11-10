@@ -227,28 +227,22 @@ explicit `export(name)`.
 
 ## Testing
 
-### Copying test fixtures next to the binary (writable `--folder`)
+### Test fixtures stay where they are checked in
 
-`QFINDTESTDATA` prefers the test binary's own directory (the build tree) over the
-source tree. So when a test — or a helper process it launches — needs its fixture
-`--folder` to be **writable** (a live config the server rewrites, a dir the test edits
-between cases), COPY the fixture data next to the binary in the `.pro`; the `--folder`
-then resolves to that writable build-dir copy and the checked-in fixture is never
-touched. (The test-side rationale — why writes must stay out of the source tree — lives
-in `platforms/qt.md`'s Testing section; this is the `.pro` wiring.)
+A test finds a fixture it only reads in the source tree, with `QFINDTESTDATA` (see
+`platforms/qt.md`'s Testing section for how it searches, and for when a fixture is
+copied). The `.pro` lists it:
 
-- **Read-only fixtures:** a `COPIES` entry (`x.files = …`; `x.path = $$OUT_PWD/..`;
-  `COPIES += x`). `COPIES` is mtime-gated (skips once the destination is newer) and a
-  single entry may **not** mix files and directories — split a `certs/` dir into its own
-  entry.
-- **A file the run MUTATES** (e.g. `server-config.ini` the server rewrites): force a
-  fresh copy on every build so each run starts from the pristine committed copy — use
-  `copyFileLater(src, $$OUT_PWD/..)` (post-link, runs each build), NOT a `COPIES` entry
-  (which would leave a stale copy) and NOT a hand-rolled `QMAKE_POST_LINK += $$QMAKE_COPY`
-  (see the copy-helpers note above). `copyDirLater` does the same for a directory.
+- `TESTDATA += <fixture>.ini` (or `../<fixture>.ini`, `certs`): the files an
+  installed test takes along. It copies nothing into the build tree.
+- A fixture the run changes again and again may be copied next to the test binary,
+  fresh on every build: `copyFileLater(src, $$OUT_PWD/..)` (post-link), or
+  `copyDirLater` for a folder, rather than a `COPIES` entry, which skips once the
+  destination is newer and hence leaves a changed copy behind. `QFINDTESTDATA`
+  searches the binary's folder FIRST, hence the copy is what the test finds; a
+  fixture the test only reads needs no such copy.
 - `TARGET = ../tst_foo` lands the binary in `$$OUT_PWD/..`, which is
-  `QCoreApplication::applicationDirPath()` — the dir `QFINDTESTDATA` searches — so copy
-  destinations use `$$OUT_PWD/..`, not `$$OUT_PWD`.
+  `QCoreApplication::applicationDirPath()`: the folder `QFINDTESTDATA` searches first.
 - `write_file(f, _lines)` into `$$OUT_PWD` (e.g. `test-env.ini`) is fine: the build tree,
   not the source tree.
 

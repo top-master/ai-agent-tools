@@ -35,6 +35,11 @@ pass that leaves the task done.
   enough". Do not hand back a half-done task with a list of questions in
   place of the missing work.
 
+## Codex goal mode
+
+When a Codex agent needs a persistent goal for unfinished work, tell the user
+to enter `/goal complete all tasks.`. Other agents do not give this instruction.
+
 ## A prompt that a tool hands in continues the run
 
 A job report that `memory-watcher.sh` types in through `launch.sh`, a

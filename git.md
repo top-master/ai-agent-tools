@@ -58,6 +58,18 @@ AI-session.
   `git diff HEAD...token/codex` (or the matching log / range command
   for the job), not a comparison based on any other ref.
 
+## A change starts from the user's `HEAD`, never from another commit
+
+Every change you make starts from the commit the repository's `HEAD` points
+at, the one the user has checked out. Do not check out, reset to, rebase onto,
+apply a patch against, or otherwise build on any other commit, tag, or branch,
+unless the user's prompt names that commit as the base.
+
+- A prompt that describes the change alone leaves the base at `HEAD`; it is no
+  instruction to move the base.
+- When the change fits better on an older commit, say so in the reply and let
+  the user decide, instead of writing it there.
+
 ## The index holds LF; a file wants CRLF only once checked out
 
 Git keeps every text file with LF line endings in its index. A file that
@@ -103,7 +115,33 @@ some of those commits together; until then, each stays as it is.
   it" below; it covers `~/AGENT-tools` only, never a project repository.
 - Every other rule in this file still holds for such a commit: the message
   form, `+0000`, committer equal to author, and no AI trailer.
-- Push only when the user asks.
+
+## Never push unless the user's prompt explicitly asks for it
+
+AI-agents must not push unless a user's prompt explicitly asked for that push
+and the prompt's scope has not been negated by a later prompt.
+
+## Prepare history changes outside an active working tree
+
+Apply this section only when the user's prompt explicitly says the
+repository's files are in use, whether for a build, test, edit, or other
+work. The condition remains active until a later user prompt negates it.
+When it applies, copy the Git directory into a separate location and perform
+the history changes in that copy. Keep the original index, working files,
+refs, and active processes intact while preparing and checking the result.
+
+- Record the original branch tip and tree, and verify the copied repository
+  has the objects and configuration it needs. Handle linked worktrees,
+  submodules, and object alternates according to their actual layout.
+- Import the checked result from the local copy into the original repository.
+  A local pull works for a fast-forward when updating the working tree is
+  allowed. A rewritten history is not a fast-forward: fetch its objects and
+  update the intended ref with the recorded old tip as the expected value.
+- When the working tree must remain untouched, do not use a pull, checkout,
+  or reset that updates it. Verify the final tree and index against the
+  original state before moving the ref, and preserve unrelated refs and tags.
+  If the branch changed during preparation, stop and reconcile the new state
+  before updating it.
 
 ## Never stage unless the prompt asks for it
 
@@ -493,8 +531,8 @@ kinds of tag differently:
       ^(v?[0-9]+(\.[0-9]+)+[a-z0-9]*(-(alpha|beta|rc|pre|preview|dev)\.?[0-9]*)?|upstream-v?[0-9]+(\.[0-9]+)+)$
 - Report which version tags moved (old and new hash). A marker tag left on a
   rewritten commit needs no report.
-- Push a moved version tag to the remote without asking once the commit it now
-  names is already on the remote's main branch (the one its `HEAD` names, such
+- With explicit push authorization, push a moved version tag once its commit
+  is already on the remote's main branch (the one its `HEAD` names, such
   as `master` or `main`): that history is published, and the tag only follows
   it. Force-push those version tags by name, never every tag, and report each
   one pushed with its old and new hash on the remote. While that commit is not
