@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# codex.sh -- runs a job detached and sends its result to Codex through `launch.sh`.
+#
+# Usage:
+#   codex.sh --path=<program> [--pwd=<dir>] [--log=<file>]
+#            [--find=<tmux-session>] [--session-id=<id>] [--no-goal]
+#            [--codex-option=<option>]...
+#            [-- <argument>...]
+#   codex.sh --help
+#
+#   --path=<program>       The program to run, with arguments after `--`.
+#   --pwd=<dir>            The job directory, defaulting to the current directory.
+#   --log=<file>           The job output file, defaulting to the run folder.
+#   --find=<tmux-session>  The tmux session to reuse or create.
+#   --session-id=<id>      The Codex session to notify or resume.
+#   --no-goal              Do not resume the Codex goal.
+#   --codex-option=<opt>   An option for `codex resume`, when a restart is needed.
+#   --help                 Print this usage.
+
+set -uo pipefail
+
+PROGRAM=""
+JOB_DIR=$PWD
+SESSION_DIR=$PWD
+LOG_FILE=""
+FIND_ID=""
+SESSION_ID=${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}
+STATE_DIR=""
+ENVIRONMENT_FILE=""
+WORKER=false
+RESUME_GOAL=true
+CODEX_OPTIONS=()
+STATE_ROOT=${XDG_CACHE_HOME:-$HOME/.cache}/codex-tasks
+
+print_usage() {
+    sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0"
+}
+
+die() {
+    echo "codex.sh: $*" >&2
+    exit 1
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --path=*) PROGRAM=${1#--path=} ;;
+        --pwd=*) JOB_DIR=${1#--pwd=} ;;
+        --log=*) LOG_FILE=${1#--log=} ;;
+        --id=*) FIND_ID=${1#--id=} ;;
+        --find=*) FIND_ID=${1#--find=} ;;
+        --find) FIND_ID=${2:-}; shift ;;
+        --session-id=*) SESSION_ID=${1#--session-id=} ;;
+        --no-goal) RESUME_GOAL=false ;;
+        --codex-option=*) CODEX_OPTIONS+=("${1#--codex-option=}") ;;
+        --pane=*|--pane-process=*|--pane-start=*) ;;
+        --session-dir=*) SESSION_DIR=${1#--session-dir=} ;;
+        --state-dir=*) STATE_DIR=${1#--state-dir=} ;;
+        --environment-file=*) ENVIRONMENT_FILE=${1#--environment-file=} ;;
+        --worker) WORKER=true ;;
+        --) shift; break ;;
+        -h|--help) print_usage; exit 0 ;;
+        *) print_usage >&2; die "unknown option: $1" ;;
+    esac
+    shift
+done
+
+[ -n "$PROGRAM" ] || die "--path=<program> is required"
+[ -d "$JOB_DIR" ] || die "no such folder for --pwd: $JOB_DIR"
+
+if $WORKER; then
+    if [ -n "$ENVIRONMENT_FILE" ]; then
+        [ -r "$ENVIRONMENT_FILE" ] || die "worker environment is missing"
+        . "$ENVIRONMENT_FILE"
+        rm -f -- "$ENVIRONMENT_FILE" || die "cannot remove the worker environment"
+    fi
+    [ -n "$STATE_DIR" ] && [ -n "$LOG_FILE" ] || die "worker state is missing"
+    echo "$$" > "$STATE_DIR/runner.pid"
+    start=$(date +%s)
+    export CODEX_DRAFT_WAIT_LOG="$STATE_DIR/draft-wait-seconds"
+    if cd "$JOB_DIR"; then
+        "$PROGRAM" "$@" >> "$LOG_FILE" 2>&1
+        status=$?
+    else
+        printf 'Cannot enter job directory: %s\n' "$JOB_DIR" >> "$LOG_FILE"
+        status=1
+    fi
+    printf '%s\n' "$status" > "$STATE_DIR/job.status"
+    elapsed=$(( $(date +%s) - start ))
+    if [ -f "$CODEX_DRAFT_WAIT_LOG" ]; then
+        wait_seconds=$(awk '{total += $1} END {print total + 0}' "$CODEX_DRAFT_WAIT_LOG")
+        elapsed=$((elapsed - wait_seconds))
+        [ "$elapsed" -ge 0 ] || elapsed=0
+    fi
+    {
+        printf '#: codex.sh ran a job: `%s` in `%s`.\n' "$PROGRAM" "$JOB_DIR"
+        printf 'Output: `%s`.\n' "$LOG_FILE"
+        if [ "$status" -eq 0 ]; then
+            printf 'Result was, success (exit 0) after %s seconds.\n' "$elapsed"
+        else
+            printf 'Result was, failure (exit %s) after %s seconds.\n' "$status" "$elapsed"
+        fi
+    } > "$STATE_DIR/prompt.txt"
+    cd "$SESSION_DIR" || cd "$STATE_DIR" || die "cannot enter the session or run directory"
+    goal_args=()
+    if ! $RESUME_GOAL; then
+        goal_args+=(--no-goal)
+    fi
+    "$(dirname "$(readlink -f "$0")")/launch.sh" --agent=codex "${goal_args[@]}" \
+        --find "$FIND_ID" --resume "$SESSION_ID" \
+        --prompt-file "$STATE_DIR/prompt.txt" -- "${CODEX_OPTIONS[@]}" < /dev/null
+    exit "$status"
+fi
+
+command -v tmux >/dev/null || die "needs tmux"
+if [ -z "$FIND_ID" ]; then
+    [ -n "${TMUX:-}" ] || die "--find=<tmux-session> is required outside tmux"
+    FIND_ID=$(tmux display-message -p '#{session_name}' 2>/dev/null) \
+        || die "cannot find the tmux session"
+fi
+: "${SESSION_ID:=$FIND_ID}"
+JOB_DIR=$(cd "$JOB_DIR" && pwd -P) || die "cannot resolve the job directory"
+mkdir -p "$STATE_ROOT" || die "cannot create $STATE_ROOT"
+STATE_DIR=$(umask 077; mktemp -d "$STATE_ROOT/$(printf '%s' "$FIND_ID" | tr '/.:' '___')-XXXXXXXX") \
+    || die "cannot create the run folder"
+if [ -z "$LOG_FILE" ]; then
+    LOG_FILE="$STATE_DIR/output.log"
+elif [[ "$LOG_FILE" != /* ]]; then
+    LOG_FILE="$JOB_DIR/$LOG_FILE"
+fi
+(umask 077; touch "$LOG_FILE") || die "cannot write $LOG_FILE"
+chmod 600 "$LOG_FILE" || die "cannot protect $LOG_FILE"
+ENVIRONMENT_FILE="$STATE_DIR/environment.sh"
+(umask 077; export -p > "$ENVIRONMENT_FILE") || die "cannot save the worker environment"
+option_args=()
+if ! $RESUME_GOAL; then
+    option_args+=(--no-goal)
+fi
+for option in "${CODEX_OPTIONS[@]}"; do
+    option_args+=("--codex-option=$option")
+done
+printf -v worker_command '%q ' "$(readlink -f "$0")" --worker --path="$PROGRAM" \
+    --pwd="$JOB_DIR" --log="$LOG_FILE" --find="$FIND_ID" --session-id="$SESSION_ID" \
+    --session-dir="$SESSION_DIR" --state-dir="$STATE_DIR" --environment-file="$ENVIRONMENT_FILE" \
+    "${option_args[@]}" -- "$@"
+printf -v runner_log '%q' "$STATE_DIR/runner.log"
+tmux run-shell -b "${worker_command}> $runner_log 2>&1 < /dev/null; exit 0" \
+    || die "cannot start the task"
+echo "Task started. Output: $LOG_FILE. Run folder: $STATE_DIR."

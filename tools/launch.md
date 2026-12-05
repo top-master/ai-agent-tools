@@ -59,3 +59,27 @@ Edge cases:
 - `CLAUDE_BIN` names the `claude` to launch (a path or a command name); the
   default is `claude`, found on the tmux server's `PATH`. A path that cannot
   run is refused before anything starts.
+
+## Codex sessions
+
+Pass `--agent=codex` and `--find <id>` to deliver a prompt to Codex in the
+named tmux session. If the current window is not running Codex, the launcher
+selects the only Codex window in the session and rejects ambiguous matches.
+
+Pass `--resume <session-id>` to let the launcher find an existing session or
+restart it when needed. A sub-agent session resolves to its parent session,
+which receives the result and can resume normally. The launcher refuses to
+start a second copy of a running session.
+When a newly launched Codex shows a goal dialog with an Escape hint, the
+launcher dismisses it. Codex receives `/goal resume` before the prompt by
+default. Pass `--no-goal`
+to skip that command. Claude Code does not receive it.
+
+When the Codex input contains a draft, the launcher waits for the draft to end
+in `.` or for nine seconds without typing. It moves to the end and appends the
+notification, preserving the draft. The launcher then submits the combined
+message. The launcher types ` #: auto notify; `, waits five seconds, and
+continues only if the prefix remains in the input.
+
+Restarts pass `--yolo`. Set `CODEX_BIN` to select the executable. Options
+after `--` apply to a restart.

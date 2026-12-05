@@ -1,5 +1,44 @@
 # Codex rules
 
+## Tasks: IMPORTANT
+
+Run every task that may outlast the command timeout, and every task the user
+asks to run in the background, through `~/AGENT-tools/tools/codex.sh`. The
+script starts the job detached and calls `launch.sh` to type its result into
+the originating Codex window. It does not monitor memory.
+
+- Start the task once, from the Codex session's project directory. Pass the
+  executable with `--path=`, its working directory with `--pwd=` when needed,
+  and its arguments after `--`. The script uses the current tmux session by
+  default; pass `--find=<tmux-session>` to select one explicitly.
+- When a resumed session needs specific startup options, pass each one as
+  `--codex-option=<option>`; the script forwards them only if a restart is
+  needed. `--session-id=<id>` selects the session to resume; it defaults to
+  `CODEX_THREAD_ID` when available.
+- Do not track the task through a tool session, a waiter, a log poll, a PID
+  poll, or another monitor. Do not rerun it because a tool call timed out or a
+  completion message has not arrived. While the task runs, do not inspect,
+  edit, test, or otherwise work on its objective or related components. Work
+  only on requests genuinely unrelated to the task. When no such request
+  remains, end the turn and let the result typed into the window restart the
+  work.
+- When the user explicitly requests a task check or a goal resumes through
+  `/goal resume`, check the task process and read its raw log once for that
+  request. One request authorizes both checks. Do not repeat either check
+  without another explicit task-check request or `/goal resume`. An automatic
+  goal continuation alone does not authorize a check. If the process has
+  ended, use the result to continue the task.
+- Do not repeatedly announce that a result is pending or that you are waiting.
+  A goal continuation with no new result is not a reason to repeat that update,
+  start another wait, or restart the task.
+- Read the job's completed output after the typed result arrives or during an
+  explicitly authorized check. By default
+  `codex.sh` saves it in its private run folder; `--log=<file>` selects another
+  output file. When the job writes its own log, follow the path it reports.
+- Use this workflow for jobs that may run short of memory too. Do not start a
+  memory watcher for them: this workflow does not inspect or pause for RAM.
+- Outside tmux, pass `--find=<tmux-session>` to identify the destination.
+
 ## A Markdown rule file mention loads its rules
 
 When the user mentions a Markdown file under `~/AGENT-tools/`, treat the

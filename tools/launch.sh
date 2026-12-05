@@ -5,6 +5,8 @@
 # Usage:
 #   launch.sh --find <id> --resume <session-id> [--prompt <text>]
 #             [--prompt-file <file>] [-- <claude option>...]
+#   launch.sh --agent=codex --find <id> [--resume <session-id>]
+#             [--prompt <text>] [--prompt-file <file>]
 #
 #   --find <id>            names the tmux session (<id>, with each `.` and `:`
 #                          as `_`) that runs, or is to run, Claude Code.
@@ -16,6 +18,8 @@
 #   --prompt-file <file>   the same, with the text of <file>: for a long prompt,
 #                          or one whose characters are hard to pass as an
 #                          argument.
+#   --agent=codex          Targets Codex instead of Claude Code.
+#   --no-goal              Does not resume the Codex goal.
 #   -- <claude option>...  passed to `claude` when it launches (such as
 #                          --dangerously-skip-permissions).
 #   --help                 print this usage.
@@ -50,6 +54,9 @@ CLAUDE_ARGS=()
 
 # The `claude` to launch; see the usage block.
 CLAUDE_BIN=${CLAUDE_BIN:-claude}
+AGENT=claude
+RESUME_GOAL=true
+CODEX_BIN=${CODEX_BIN:-codex}
 
 # Gives a launch that types a prompt this many seconds to wait out a session
 # that runs outside the tmux session, while `free-memory.sh --claude` ends it.
@@ -75,6 +82,20 @@ die() {
 # Prints the command the foreground of the given tmux target's pane runs.
 pane_command() {
     tmux display-message -p -t "$1" '#{pane_current_command}' 2>/dev/null
+}
+
+# Returns a tmux pane from scroll mode to its application before typing.
+leave_scroll_mode() {
+    local target=$1 screen mode
+    screen=$(tmux capture-pane -p -t "$target" 2>/dev/null) \
+        || die "cannot read the tmux screen"
+    mode=$(tmux display-message -p -t "$target" '#{pane_in_mode}' 2>/dev/null) \
+        || die "cannot read the tmux pane mode"
+    if [ "$mode" = 1 ]; then
+        tmux send-keys -t "$target" -X cancel || die "cannot leave tmux scroll mode"
+    elif printf '%s\n' "$screen" | head -n 1 | grep -Eq '\[[0-9]+:[0-9]+\][[:space:]]*$'; then
+        die "the screen shows a scroll indicator outside tmux copy mode"
+    fi
 }
 
 # Succeeds when a `claude` process of this user runs `RESUME_ID`.
@@ -218,6 +239,240 @@ attach_session() {
     exec tmux attach -t "$1"
 }
 
+codex_pane_process() {
+    local pane_pid foreground
+    pane_pid=$(tmux display-message -p -t "$1" '#{pane_pid}' 2>/dev/null) || return 1
+    foreground=$(ps -o tpgid= -p "$pane_pid" 2>/dev/null | tr -d ' ')
+    [ -n "$foreground" ] && [ "$foreground" -gt 0 ] || return 1
+    [ "$(ps -o comm= -p "$foreground" 2>/dev/null | tr -d ' ')" = codex ] || return 1
+    echo "$foreground"
+}
+
+codex_matching_pane() {
+    local pane command pid
+    [ -n "$RESUME_ID" ] || return 1
+    while read -r pane command; do
+        [ "$command" = codex ] || continue
+        pid=$(codex_pane_process "$pane") || continue
+        if tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -Fxq -- "$RESUME_ID"; then
+            echo "$pane"
+            return 0
+        fi
+    done < <(tmux list-panes -a -F '#{pane_id} #{pane_current_command}' 2>/dev/null)
+    return 1
+}
+
+codex_session_process() {
+    local pid
+    [ -n "$RESUME_ID" ] || return 1
+    while read -r pid; do
+        if tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -Fxq -- "$RESUME_ID"; then
+            echo "$pid"
+            return 0
+        fi
+    done < <(pgrep -x -u "$(id -un)" codex || true)
+    return 1
+}
+
+dismiss_codex_goal_dialog() {
+    local target=$1 screen attempt
+    for ((attempt=0; attempt<3; attempt++)); do
+        screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -12 || true)
+        if ! printf '%s\n' "$screen" | grep -Eqi \
+            '(^|[│[:space:]])(leave paused|replace current goal)([?.│[:space:]]|$)'; then
+            return 0
+        fi
+        tmux send-keys -t "$target" Escape || die "cannot dismiss the Codex goal dialog"
+        sleep 0.5
+    done
+    screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -12 || true)
+    if printf '%s\n' "$screen" | grep -Eqi \
+        '(^|[│[:space:]])(leave paused|replace current goal)([?.│[:space:]]|$)'; then
+        die "Codex goal dialog did not close"
+    fi
+}
+
+codex_draft() {
+    local target=$1
+    tmux capture-pane -p -J -t "$target" 2>/dev/null | awk '
+        { lines[NR] = $0 }
+        /^[[:space:]]*──────────/ { previous = last; last = NR }
+        END { for (i = previous + 1; previous && i < last; ++i) print lines[i] }' \
+        | sed -e 's/^[[:space:]]*›[[:space:]]*//' \
+              -e '/^[[:space:]]*Ask Codex to do anything[[:space:]]*$/d' \
+              -e '/^[[:space:]]*$/d'
+}
+
+wait_for_codex_draft() {
+    local target=$1 draft previous cursor previous_cursor changed_at now tries before after started
+    CODEX_HAS_DRAFT=false
+    draft=$(codex_draft "$target")
+    [ -n "$draft" ] || return 0
+    CODEX_HAS_DRAFT=true
+    previous=$draft
+    previous_cursor=$(tmux display-message -p -t "$target" '#{cursor_x}:#{cursor_y}')
+    started=$(date +%s)
+    changed_at=$started
+    while :; do
+        case "$draft" in
+            *.) break ;;
+        esac
+        sleep 1
+        draft=$(codex_draft "$target")
+        cursor=$(tmux display-message -p -t "$target" '#{cursor_x}:#{cursor_y}')
+        now=$(date +%s)
+        if [ "$draft" != "$previous" ] || [ "$cursor" != "$previous_cursor" ]; then
+            previous=$draft
+            previous_cursor=$cursor
+            changed_at=$now
+            if [ -z "$draft" ]; then
+                CODEX_HAS_DRAFT=false
+                if [ -n "${CODEX_DRAFT_WAIT_LOG:-}" ]; then
+                    printf '%s\n' "$((now - started))" >> "$CODEX_DRAFT_WAIT_LOG"
+                fi
+                return 0
+            fi
+        fi
+        [ $((now - changed_at)) -lt 9 ] || break
+    done
+    for ((tries=0; tries<100; tries++)); do
+        before=$(tmux display-message -p -t "$target" '#{cursor_x}:#{cursor_y}')
+        tmux send-keys -t "$target" Down || die "cannot move to the end of the Codex draft"
+        sleep 0.1
+        after=$(tmux display-message -p -t "$target" '#{cursor_x}:#{cursor_y}')
+        [ "$before" != "$after" ] || break
+    done
+    tmux send-keys -t "$target" End || die "cannot move to the end of the Codex draft"
+    if [ -n "${CODEX_DRAFT_WAIT_LOG:-}" ]; then
+        printf '%s\n' "$(( $(date +%s) - started ))" >> "$CODEX_DRAFT_WAIT_LOG"
+    fi
+}
+
+launch_codex() {
+    local target="" command tries screen marker found="" candidate candidate_command
+    if [ -n "$RESUME_ID" ]; then
+        local source_dir binary
+        source_dir="$(dirname "$(readlink -f "$0")")/codex-parent-session"
+        binary="${XDG_CACHE_HOME:-$HOME/.cache}/agent-tools/codex-parent-session/codex-parent-session"
+        if [ ! -x "$binary" ] || [ "$source_dir/main.cpp" -nt "$binary" ] \
+            || [ "$source_dir/codex-parent-session.pro" -nt "$binary" ]; then
+            "$source_dir/build.sh" >&2 || die "cannot build the Codex parent session resolver"
+        fi
+        RESUME_ID=$("$binary" "$RESUME_ID") || die "cannot resolve the Codex parent session"
+    fi
+    SESSION=$(printf '%s' "$FIND_ID" | tr '.:' '__')
+    if tmux has-session -t "=$SESSION" 2>/dev/null; then
+        if [ "$(pane_command "$SESSION:")" = codex ]; then
+            target="$SESSION:"
+        else
+            while read -r candidate candidate_command; do
+                [ "$candidate_command" = codex ] || continue
+                [ -z "$found" ] || die "multiple Codex windows in tmux session $SESSION"
+                found=$candidate
+            done < <(tmux list-panes -s -t "=$SESSION" -F '#{pane_id} #{pane_current_command}' 2>/dev/null)
+            target=$found
+        fi
+    fi
+    if [ -z "$target" ]; then
+        target=$(codex_matching_pane || true)
+    fi
+    if [ -z "$target" ]; then
+        if codex_session_process >/dev/null; then
+            die "Codex session $RESUME_ID is already running outside an identifiable tmux pane"
+        fi
+        [ -n "$RESUME_ID" ] || die "--resume <session-id> is required to start Codex"
+        if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
+            tmux new-session -d -s "$SESSION" -c "$PWD" || die "cannot create tmux session $SESSION"
+        fi
+        target="$SESSION:"
+        case $(pane_command "$target") in
+            sh|bash|zsh|fish) ;;
+            *) die "tmux target $target is not an idle shell" ;;
+        esac
+        leave_scroll_mode "$target"
+        command=$(printf '%q ' "$CODEX_BIN" resume "$RESUME_ID" --yolo "${CLAUDE_ARGS[@]}")
+        tmux send-keys -t "$target" -l "${command% }" || die "cannot start Codex"
+        tmux send-keys -t "$target" Enter || die "cannot start Codex"
+        for ((tries=0; tries<100; tries++)); do
+            if [ "$(pane_command "$target")" = codex ]; then
+                break
+            fi
+            sleep 0.3
+        done
+        [ "$(pane_command "$target")" = codex ] || die "Codex did not start in $target"
+        for ((tries=0; tries<100; tries++)); do
+            screen=$(tmux capture-pane -p -t "$target" 2>/dev/null || true)
+            dismiss_codex_goal_dialog "$target"
+            screen=$(tmux capture-pane -p -t "$target" 2>/dev/null || true)
+            if printf '%s\n' "$screen" | grep -q '›'; then
+                break
+            fi
+            sleep 0.3
+        done
+        [ "$tries" -lt 100 ] || die "Codex did not become ready in $target"
+    fi
+    leave_scroll_mode "$target"
+    dismiss_codex_goal_dialog "$target"
+    screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -12 | tr '\n' ' ' || true)
+    if [[ "$screen" == *"This sub-agent is controlled by its parent"* ]]; then
+        tmux send-keys -t "$target" Escape || die "cannot leave the Codex sub-agent view"
+        sleep 1
+        screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -12 | tr '\n' ' ' || true)
+        [[ "$screen" != *"This sub-agent is controlled by its parent"* ]] \
+            || die "Codex still shows a sub-agent with direct input disabled"
+    fi
+    CODEX_HAS_DRAFT=false
+    if [ -n "$RESUME_TEXT" ]; then
+        RESUME_TEXT=$(printf '%s\n' "$RESUME_TEXT" | sed -E 's/ Run folder: `[^`]*`\.//')
+        wait_for_codex_draft "$target" || die "cannot wait for the Codex draft"
+    fi
+    if $RESUME_GOAL && ! $CODEX_HAS_DRAFT; then
+        tmux send-keys -t "$target" -l "/goal resume" || die "cannot type the Codex goal command"
+        tmux send-keys -t "$target" Enter || die "cannot submit the Codex goal command"
+        sleep 1
+        dismiss_codex_goal_dialog "$target"
+    fi
+    if [ -n "$RESUME_TEXT" ]; then
+        if ! $CODEX_HAS_DRAFT; then
+            wait_for_codex_draft "$target" || die "cannot wait for the Codex draft"
+        fi
+        if [[ "$RESUME_TEXT" == '#:'* ]]; then
+            tmux send-keys -t "$target" -l ' #: auto notify; ' \
+                || die "cannot type the Codex notification prefix"
+            sleep 5
+            if [ -n "${CODEX_DRAFT_WAIT_LOG:-}" ]; then
+                printf '5\n' >> "$CODEX_DRAFT_WAIT_LOG"
+            fi
+            screen=$(codex_draft "$target")
+            if [[ "$screen" != *'#: auto notify;'* ]]; then
+                echo "Codex notification cancelled."
+                return 0
+            fi
+            RESUME_TEXT=${RESUME_TEXT:2}
+            RESUME_TEXT=${RESUME_TEXT# }
+        elif $CODEX_HAS_DRAFT; then
+            RESUME_TEXT=" $RESUME_TEXT"
+        fi
+        tmux send-keys -t "$target" -l "$RESUME_TEXT" || die "cannot type the Codex prompt"
+        sleep 1
+        tmux send-keys -t "$target" Enter || die "cannot submit the Codex prompt"
+        sleep 1
+        marker=$(printf '%s\n' "$RESUME_TEXT" | sed -n '/[^[:space:]]/{p;q;}' | cut -c1-40)
+        screen=$(tmux capture-pane -p -t "$target" 2>/dev/null || true)
+        if [ -n "$marker" ] && printf '%s\n' "$screen" | awk '/›/{line=$0} END {print line}' | grep -Fq -- "$marker"; then
+            tmux send-keys -t "$target" Enter || die "cannot submit the Codex prompt"
+        fi
+    fi
+    if $RESUME_GOAL && $CODEX_HAS_DRAFT; then
+        tmux send-keys -t "$target" -l "/goal resume" || die "cannot type the Codex goal command"
+        sleep 1
+        tmux send-keys -t "$target" Enter || die "cannot submit the Codex goal command"
+        sleep 1
+        dismiss_codex_goal_dialog "$target"
+    fi
+    echo "Codex prompt delivered."
+}
+
 # MARK: Main.
 
 # The tmux session and Claude Code belong to the calling user, hence a run
@@ -232,6 +487,11 @@ while [ "$#" -gt 0 ]; do
         --find=*) FIND_ID=${1#--find=} ;;
         --resume) RESUME_ID=${2:-}; shift ;;
         --resume=*) RESUME_ID=${1#--resume=} ;;
+        --agent) AGENT=${2:-}; shift ;;
+        --agent=*) AGENT=${1#--agent=} ;;
+        --no-goal) RESUME_GOAL=false ;;
+        --pane|--pane-process|--pane-start) shift ;;
+        --pane=*|--pane-process=*|--pane-start=*) ;;
         --prompt) RESUME_TEXT=${2:-}; shift ;;
         --prompt=*) RESUME_TEXT=${1#--prompt=} ;;
         --prompt-file|--prompt-file=*)
@@ -253,6 +513,11 @@ done
 
 [ -n "$FIND_ID" ] || die "--find <id> is required"
 command -v tmux > /dev/null 2>&1 || die "needs tmux"
+if [ "$AGENT" = codex ]; then
+    launch_codex
+    exit 0
+fi
+[ "$AGENT" = claude ] || die "unknown agent: $AGENT"
 SESSION=$(printf '%s' "$FIND_ID" | tr '.:' '__')
 
 # Finds the tmux session, and launches Claude Code in it when it does not run
@@ -286,6 +551,7 @@ if [ "$started" -eq 1 ] && { [ -n "$RESUME_TEXT" ] || ! on_terminal; }; then
         || die "Claude Code did not start in tmux session $SESSION"
 fi
 if [ -n "$RESUME_TEXT" ]; then
+    leave_scroll_mode "$TARGET"
     wait_for_claude_pane "$TARGET" \
         || die "Claude Code did not get ready in tmux session $SESSION"
     type_prompt "$TARGET"
