@@ -1,7 +1,8 @@
 #!/bin/sh
 
 usage() {
-    printf '%s\n' 'Usage: filter-logs.sh [--verbose] [--search [--pattern REGEXP]] LOG...' \
+    printf '%s\n' \
+        'Usage: filter-logs.sh [--verbose] [--search [--pattern REGEXP]] LOG...' \
         'Write the last 50 lines of each log to a report, or search' \
         'case-insensitively and report 50 lines around each match.' \
         'The default search pattern is error|warning; reports under 100 lines' \
@@ -31,7 +32,8 @@ while [ "$#" -gt 0 ]; do
         *) break ;;
     esac
 done
-if [ "$#" -eq 0 ] || { [ "$mode" = tail ] && [ "$custom_pattern" -eq 1 ]; }; then
+if [ "$#" -eq 0 ] \
+    || { [ "$mode" = tail ] && [ "$custom_pattern" -eq 1 ]; }; then
     usage >&2
     exit 2
 fi

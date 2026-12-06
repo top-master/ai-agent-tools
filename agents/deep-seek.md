@@ -1,5 +1,20 @@
 # DeepSeek rules
 
+## Read every rule file without truncation
+
+Read this file and every rule file it loads in full before relying on their
+rules. When tool output is truncated, read the missing text in smaller,
+overlapping ranges and verify that the ranges cover the entire file. Do not
+act on a partial read.
+
+For example, get the line count with `wc -l ~/AGENT-tools/AGENTS.md`, then
+read one range per tool call:
+
+    sed -n '1,100p' ~/AGENT-tools/AGENTS.md
+
+Continue with `95,194p`, `189,288p`, and overlapping ranges through the last
+line. If a range is truncated, split it into smaller ranges and read each one.
+
 ## Git
 
 ### Leave staged changes staged and apply edits unstaged

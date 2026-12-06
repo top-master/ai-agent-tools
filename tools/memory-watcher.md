@@ -48,8 +48,8 @@ When it pauses a job, it writes into
 - `prompt.txt`: what `launch.sh` types into Claude Code, naming both files.
 
 Every prompt starts with `#: `, then the same base context (the job, its
-folder, its run folder), and ends with one line: `Result was, success` (exit
-code 0), `Result was, failure` (any other exit code), or `Result was, reaching
+folder, its run folder), and ends with one line: `Result was success` (exit
+code 0), `Result was failure` (any other exit code), or `Result was reaching
 <n>% limit after <m> minutes and <s> seconds` (paused). The leading `#: `
 opens a task of its own; hence the prompt stays apart from any text the user
 was typing when it arrived.

@@ -186,7 +186,8 @@ dependency_persian_fonts() {
 check_tools() {
     local missing=0
     local tool
-    for tool in pdfinfo pdftotext pdftoppm pdfimages pdfunite qpdf tesseract weasyprint; do
+    for tool in pdfinfo pdftotext pdftoppm pdfimages pdfunite qpdf \
+        tesseract weasyprint; do
         if command -v "$tool" >/dev/null 2>&1; then
             printf '  %-18s ready\n' "$tool"
         else
@@ -272,7 +273,8 @@ extract_pdf() {
     fi
     pdfimages -list "$source_pdf" > "$out_dir/images/list.txt"
 
-    echo "Done: $page_count text files, $(ls "$out_dir/images" | grep -c '\.png$') images."
+    echo "Done: $page_count text files, $(ls "$out_dir/images" | \
+        grep -c '\.png$') images."
 }
 
 # Saves each embedded image once as a PNG, merging its soft mask (the
@@ -341,7 +343,8 @@ ocr_pdf() {
     local page_name
     for picture in "$out_dir"/pages/page-*.png; do
         page_name=$(basename "$picture" .png)
-        tesseract "$picture" "$out_dir/ocr/$page_name" -l "$languages" 2>/dev/null
+        tesseract "$picture" "$out_dir/ocr/$page_name" \
+            -l "$languages" 2>/dev/null
     done
     echo "OCR text written to $out_dir/ocr (languages: $languages)."
 }
