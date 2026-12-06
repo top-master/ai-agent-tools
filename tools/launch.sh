@@ -5,6 +5,8 @@
 # Usage:
 #   launch.sh --find <id> --resume <session-id> [--prompt <text>]
 #             [--prompt-file <file>] [-- <claude option>...]
+#   launch.sh --agent=codex --find <id> [--resume <session-id>]
+#             [--prompt <text>] [--prompt-file <file>]
 #
 #   --find <id>            names the tmux session (<id>, with each `.` and `:`
 #                          as `_`) that runs, or is to run, Claude Code.
@@ -16,6 +18,11 @@
 #   --prompt-file <file>   the same, with the text of <file>: for a long prompt,
 #                          or one whose characters are hard to pass as an
 #                          argument.
+#   --agent=codex          Targets Codex instead of Claude Code.
+#   --interrupt            Sends Escape to the running agent session.
+#   --interupt             Alias for --interrupt.
+#   --escape, --esc        Aliases for --interrupt.
+#   --no-goal              Does not resume the Codex goal.
 #   -- <claude option>...  passed to `claude` when it launches (such as
 #                          --dangerously-skip-permissions).
 #   --help                 print this usage.
@@ -50,6 +57,10 @@ CLAUDE_ARGS=()
 
 # The `claude` to launch; see the usage block.
 CLAUDE_BIN=${CLAUDE_BIN:-claude}
+AGENT=claude
+RESUME_GOAL=true
+INTERRUPT=false
+CODEX_BIN=${CODEX_BIN:-codex}
 
 # Gives a launch that types a prompt this many seconds to wait out a session
 # that runs outside the tmux session, while `free-memory.sh --claude` ends it.
@@ -58,6 +69,7 @@ ELSEWHERE_WAIT_SECONDS=180
 # Finds a running session's process and pane: `claude_session_pid` and
 # `claude_session_pane`.
 . "$(dirname "$(readlink -f "$0")")/lib/claude-session.sh"
+. "$(dirname "$(readlink -f "$0")")/shell-libs/launch-codex.sh"
 
 # MARK: Helpers.
 
@@ -75,6 +87,30 @@ die() {
 # Prints the command the foreground of the given tmux target's pane runs.
 pane_command() {
     tmux display-message -p -t "$1" '#{pane_current_command}' 2>/dev/null
+}
+
+# Returns a tmux pane from scroll mode to its application before typing.
+leave_scroll_mode() {
+    local target=$1 screen mode attempt
+    screen=$(tmux capture-pane -p -t "$target" 2>/dev/null) \
+        || die "cannot read the tmux screen"
+    mode=$(tmux display-message -p -t "$target" '#{pane_in_mode}' 2>/dev/null) \
+        || die "cannot read the tmux pane mode"
+    if [ "$mode" = 1 ]; then
+        for ((attempt=0; attempt<3; attempt++)); do
+            if tmux send-keys -t "$target" -X cancel 2>/dev/null; then
+                return 0
+            fi
+            mode=$(tmux display-message -p -t "$target" '#{pane_in_mode}' 2>/dev/null) \
+                || die "cannot read the tmux pane mode"
+            [ "$mode" = 0 ] && return 0
+            [ "$mode" = 1 ] || die "unexpected tmux pane mode: $mode"
+            sleep 0.2
+        done
+        die "cannot leave tmux scroll mode after three attempts"
+    elif printf '%s\n' "$screen" | head -n 1 | grep -Eq '\[[0-9]+:[0-9]+\][[:space:]]*$'; then
+        die "the screen shows a scroll indicator outside tmux copy mode"
+    fi
 }
 
 # Succeeds when a `claude` process of this user runs `RESUME_ID`.
@@ -218,6 +254,28 @@ attach_session() {
     exec tmux attach -t "$1"
 }
 
+interrupt_agent() {
+    local target=$1 agent=$2 before screen
+    leave_scroll_mode "$target"
+    if [ "$agent" = codex ]; then
+        scan_codex_dialogs "$target"
+    fi
+    before=$(tmux capture-pane -p -t "$target" 2>/dev/null | sed -E 's/[0-9]+[smh]([[:space:]]|$)/<elapsed>\1/g' || true)
+    tmux send-keys -t "$target" Escape || die "cannot interrupt $agent"
+    sleep 5
+    if [ "$agent" = codex ]; then
+        scan_codex_dialogs "$target"
+    fi
+    screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | sed -E 's/[0-9]+[smh]([[:space:]]|$)/<elapsed>\1/g' || true)
+    if [ "$screen" = "$before" ] && printf '%s\n' "$screen" | grep -Eqi 'esc(ape)? (to )?interrupt'; then
+        tmux send-keys -t "$target" Escape || die "cannot retry interrupting $agent"
+        sleep 0.5
+        if [ "$agent" = codex ]; then
+            scan_codex_dialogs "$target"
+        fi
+    fi
+}
+
 # MARK: Main.
 
 # The tmux session and Claude Code belong to the calling user, hence a run
@@ -232,6 +290,12 @@ while [ "$#" -gt 0 ]; do
         --find=*) FIND_ID=${1#--find=} ;;
         --resume) RESUME_ID=${2:-}; shift ;;
         --resume=*) RESUME_ID=${1#--resume=} ;;
+        --agent) AGENT=${2:-}; shift ;;
+        --agent=*) AGENT=${1#--agent=} ;;
+        --interrupt|--interupt|--escape|--esc) INTERRUPT=true ;;
+        --no-goal) RESUME_GOAL=false ;;
+        --pane|--pane-process|--pane-start) shift ;;
+        --pane=*|--pane-process=*|--pane-start=*) ;;
         --prompt) RESUME_TEXT=${2:-}; shift ;;
         --prompt=*) RESUME_TEXT=${1#--prompt=} ;;
         --prompt-file|--prompt-file=*)
@@ -253,6 +317,11 @@ done
 
 [ -n "$FIND_ID" ] || die "--find <id> is required"
 command -v tmux > /dev/null 2>&1 || die "needs tmux"
+if [ "$AGENT" = codex ]; then
+    launch_codex
+    exit 0
+fi
+[ "$AGENT" = claude ] || die "unknown agent: $AGENT"
 SESSION=$(printf '%s' "$FIND_ID" | tr '.:' '__')
 
 # Finds the tmux session, and launches Claude Code in it when it does not run
@@ -269,14 +338,21 @@ elif pane=$(claude_session_pane "$RESUME_ID"); then
     TARGET=$pane
     SESSION=$(tmux display-message -p -t "$TARGET" '#{session_name}')
 elif ! tmux has-session -t "=$SESSION" 2>/dev/null; then
+    $INTERRUPT && die "no running Claude pane in tmux session $SESSION"
     require_launchable "no tmux session $SESSION"
     tmux new-session -d -s "$SESSION" -c "$PWD"
     start_claude_in "$TARGET"
     started=1
 else
+    $INTERRUPT && die "no running Claude pane in tmux session $SESSION"
     require_launchable "tmux session $SESSION runs no Claude Code"
     start_claude_in "$TARGET"
     started=1
+fi
+
+if $INTERRUPT; then
+    interrupt_agent "$TARGET" claude
+    exit 0
 fi
 
 # Unless the user sees a launched Claude Code start on this terminal, checks
@@ -286,6 +362,7 @@ if [ "$started" -eq 1 ] && { [ -n "$RESUME_TEXT" ] || ! on_terminal; }; then
         || die "Claude Code did not start in tmux session $SESSION"
 fi
 if [ -n "$RESUME_TEXT" ]; then
+    leave_scroll_mode "$TARGET"
     wait_for_claude_pane "$TARGET" \
         || die "Claude Code did not get ready in tmux session $SESSION"
     type_prompt "$TARGET"

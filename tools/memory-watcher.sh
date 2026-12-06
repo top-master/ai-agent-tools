@@ -31,7 +31,7 @@
 # It exits with the job's own exit code once the job ends, or with 3 once it
 # paused the job; launch.sh runs from the folder memory-watcher.sh was started
 # in, the session's project folder. Each prompt starts with "#: ", and ends in
-# "Result was, success", "Result was, failure", or "Result was, reaching <n>%
+# "Result was success", "Result was failure", or "Result was reaching <n>%
 # limit after <m> minutes and <s> seconds".
 
 set -uo pipefail
@@ -156,10 +156,10 @@ session_waits() {
     descends_from "$pid" "$claude_pid"
 }
 
-# Ends the prompt with its "Result was, ..." line, then hands it to Claude
+# Ends the prompt with its "Result was ..." line, then hands it to Claude
 # Code through launch.sh, unless the session waits on this run already.
 hand_to_claude() {
-    echo "Result was, $1" >> "$STATE_DIR/prompt.txt"
+    echo "Result was $1" >> "$STATE_DIR/prompt.txt"
     if session_waits; then
         return 0
     fi

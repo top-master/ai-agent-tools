@@ -358,6 +358,53 @@ sweep_folder() {
     done
 }
 
+android_image_referenced() {
+    local image=$1 relative=$2 avd_dir=$3 user_dir=$4 ini avd_path config
+    for ini in "$avd_dir"/*.ini; do
+        [ -f "$ini" ] || continue
+        avd_path=$(sed -n 's/^path=//p' "$ini" | tr -d '\r' | head -1)
+        if [ -z "$avd_path" ]; then
+            avd_path=$(sed -n 's/^path.rel=//p' "$ini" | tr -d '\r' | head -1)
+            [ -z "$avd_path" ] || avd_path="${ANDROID_USER_HOME:-$user_dir/.android}/$avd_path"
+        fi
+        config="$avd_path/config.ini"
+        if [ -z "$avd_path" ] || [ ! -r "$config" ]; then
+            echo "free-memory.sh: cannot read the registered AVD in $ini; keeping Android images" >&2
+            return 0
+        fi
+        if grep -Fqx -e "image.sysdir.1=$relative/" -e "image.sysdir.1=$relative" \
+            -e "image.sysdir.1=$image/" -e "image.sysdir.1=$image" "$config"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+sweep_unused_android_images() {
+    local owner user_dir sdk avd_dir image relative package
+    owner=${SUDO_USER:-$(id -un)}
+    user_dir=$(getent passwd "$owner" | cut -d: -f6)
+    sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-"$user_dir/Android/Sdk"}}
+    avd_dir=${ANDROID_AVD_HOME:-"${ANDROID_USER_HOME:-$user_dir/.android}/avd"}
+    [ -x "$sdk/cmdline-tools/latest/bin/sdkmanager" ] || return 0
+    command -v fuser >/dev/null || return 0
+    for image in "$sdk"/system-images/*/*/*; do
+        [ -f "$image/source.properties" ] || continue
+        relative=${image#"$sdk"/}
+        if android_image_referenced "$image" "$relative" "$avd_dir" "$user_dir"; then
+            continue
+        fi
+        if fuser -s "$image"/*.img "$image"/kernel-* 2>/dev/null || is_busy "$image"; then
+            continue
+        fi
+        package=${relative//\//;}
+        if confirm_delete "$image" "$(size_of "$image")"; then
+            runuser -u "$owner" -- "$sdk/cmdline-tools/latest/bin/sdkmanager" --uninstall "$package" \
+                || echo "free-memory.sh: could not uninstall $package" >&2
+        fi
+    done
+}
+
 # MARK: Main.
 
 for arg in "$@"; do
@@ -392,6 +439,7 @@ keep_tmp_on_disk
 collect_in_use
 collect_live_sessions
 sweep_folder /tmp 1
+sweep_unused_android_images
 if [ "$KILL_CLAUDE" -eq 1 ]; then
     kill_claude
 fi
