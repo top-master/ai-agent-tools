@@ -12,6 +12,13 @@ machine, or "load". A stack captured from the live process is evidence; "it is
 slow under X" with no sample is a guess. The discipline is the same in every
 language; the per-language mechanics live under their own section below.
 
+## On Windows, read `sampling-windows.md` instead
+
+The commands below are the POSIX ones: gdb, `eu-stack`, and `/proc`. On a
+Windows host read [`sampling-windows.md`](./sampling-windows.md) and follow
+it, since the `cdb.exe` commands it holds live only there and the commands
+below do not run on that host.
+
 ## C++
 
 Compiled C++ has no built-in sampler, so drive one with a debugger. gdb
