@@ -1,5 +1,92 @@
 # Codex rules
 
+## Read every rule file without truncation
+
+Read this file and every rule file it loads in full before relying on their
+rules. When tool output is truncated, read the missing text in smaller,
+overlapping ranges and verify that the ranges cover the entire file. Do not
+act on a partial read.
+
+For example, get the line count with `wc -l ~/AGENT-tools/AGENTS.md`, then
+read one range per tool call:
+
+    sed -n '1,100p' ~/AGENT-tools/AGENTS.md
+
+Continue with `95,194p`, `189,288p`, and overlapping ranges through the last
+line. If a range is truncated, split it into smaller ranges and read each one.
+
+## Goal commands
+
+When the user asks for an action on `/goal`, use [launch.sh](../tools/launch.sh)
+to send the requested command to the Codex session.
+
+## Sub-agents
+
+- Use `GPT-6-Luna` for every sub-agent, whether its task is a test or ordinary
+  work. When the user explicitly requests another model for a request, use
+  that model only for sub-agents working on that request.
+- Sub-agents must not reason about or devise solutions. They may perform the
+  work their prompt explicitly assigns; report issues that require a solution
+  to the parent agent.
+- These rules apply when a sub-agent is used. They do not require delegation.
+
+## Tasks: IMPORTANT
+
+Run every task that may outlast the command timeout, and every task the user
+asks to run in the background, through `~/AGENT-tools/tools/codex.sh`. The
+script starts the job detached and calls `launch.sh` to type its result into
+the originating Codex window. It does not monitor memory.
+
+- Start the task once, from the Codex session's project directory. Pass the
+  executable with `--path=`, its working directory with `--pwd=` when needed,
+  and its arguments after `--`. The script uses the current tmux session by
+  default; pass `--find=<tmux-session>` to select one explicitly.
+- Pass `--duration=<seconds>` to schedule recurring health notifications.
+  Estimate the duration from previous runs and add five minutes of grace.
+  When no previous duration is known, use 900 seconds. A health notification
+  requests one process and raw-log check; it is not the final result. Stop
+  the task when an issue requires a fix, then restart it after fixing the issue.
+  On receiving a health notification, resume the goal as described in
+  [Goal commands](#goal-commands). When the user has specified a later event
+  for resumption, or another running task is known to resume the goal on
+  completion, decide whether a separate resume is necessary and respect the
+  user's specified timing.
+- When a resumed session needs specific startup options, pass each one as
+  `--codex-option=<option>`; the script forwards them only if a restart is
+  needed. `--session-id=<id>` selects the session to resume; it defaults to
+  `CODEX_THREAD_ID` when available.
+- Do not track the task through a tool session, a waiter, a log poll, a PID
+  poll, or another monitor. Do not rerun it because a tool call timed out or a
+  completion message has not arrived. While the task runs, do not inspect,
+  edit, test, or otherwise work on its objective or related components. Work
+  only on requests genuinely unrelated to the task. When no such request
+  remains, end the turn and let the result typed into the window restart the
+  work.
+- When the user explicitly requests a task check or a goal resumes through
+  `/goal resume`, check the task process and read its raw log once for that
+  request. One request authorizes both checks. When a result is needed and
+  independent evidence establishes that the process has ended and will not
+  add to its output, read the completed result once without a user request.
+  Do not poll to establish that evidence. An automatic goal continuation
+  permits only the single check described below. If the process has ended,
+  use the result to continue the task.
+- Do not repeatedly announce that a result is pending or that you are waiting.
+  A goal continuation with no new result is not a reason to repeat that update,
+  start another wait, or restart the task.
+- Do not loop through automatic goal continuations while a task will resume
+  the goal when it finishes. Check that task's process and raw log once, then
+  stop checking until a new health notification, final result, or explicit
+  user request authorizes another check. If automatic continuations keep
+  looping, use [launch.sh](../tools/launch.sh) with `--interrupt --agent=codex` and
+  the session's `--find` value to send Escape to Codex.
+- Read the job's completed output after the typed result arrives or during an
+  explicitly authorized check. By default
+  `codex.sh` saves it in its private run folder; `--log=<file>` selects another
+  output file. When the job writes its own log, follow the path it reports.
+- Use this workflow for jobs that may run short of memory too. Do not start a
+  memory watcher for them: this workflow does not inspect or pause for RAM.
+- Outside tmux, pass `--find=<tmux-session>` to identify the destination.
+
 ## A Markdown rule file mention loads its rules
 
 When the user mentions a Markdown file under `~/AGENT-tools/`, treat the
