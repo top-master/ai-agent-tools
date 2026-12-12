@@ -105,7 +105,7 @@ if $WORKER; then
     if ! $RESUME_GOAL; then
         goal_args+=(--no-goal)
     fi
-    "$(dirname "$(readlink -f "$0")")/launch.sh" --agent=codex "${goal_args[@]}" \
+    "$STATE_DIR/notifier/launch.sh" --agent=codex "${goal_args[@]}" \
         --find "$FIND_ID" --resume "$SESSION_ID" \
         --prompt-file "$STATE_DIR/prompt.txt" -- "${CODEX_OPTIONS[@]}" < /dev/null
     exit "$status"
@@ -114,10 +114,38 @@ fi
 command -v tmux >/dev/null || die "needs tmux"
 if [ -z "$FIND_ID" ]; then
     [ -n "${TMUX:-}" ] || die "--find=<tmux-session> is required outside tmux"
-    FIND_ID=$(tmux display-message -p '#{session_name}' 2>/dev/null) \
+    if [ -n "$SESSION_ID" ]; then
+        FIND_ID=$(tmux list-panes -a -F '#{pane_pid} #{session_name}' | while read -r pane_pid session_name; do
+            foreground=$(ps -o tpgid= -p "$pane_pid" 2>/dev/null | tr -d ' ')
+            if [ -n "$foreground" ] && ps -o args= -p "$foreground" 2>/dev/null | grep -Fq -- "$SESSION_ID"; then
+                printf '%s\n' "$session_name"
+                break
+            fi
+        done)
+    fi
+    if [ -z "$FIND_ID" ] && [ -n "${TMUX_PANE:-}" ]; then
+        FIND_ID=$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null || true)
+    fi
+    [ -n "$FIND_ID" ] || FIND_ID=$(tmux display-message -p '#{session_name}' 2>/dev/null) \
         || die "cannot find the tmux session"
 fi
 : "${SESSION_ID:=$FIND_ID}"
+if $RESUME_GOAL; then
+    goal_status=$(python3 - "$SESSION_ID" <<'PYGOAL'
+import os, sqlite3, sys
+path = os.path.expanduser('~/.codex/goals_1.sqlite')
+try:
+    db = sqlite3.connect('file:' + path + '?mode=ro', uri=True)
+    row = db.execute('SELECT status FROM thread_goals WHERE thread_id = ?', (sys.argv[1],)).fetchone()
+    print(row[0] if row else '')
+except sqlite3.Error:
+    print('')
+PYGOAL
+)
+    if [ "$goal_status" != active ]; then
+        RESUME_GOAL=false
+    fi
+fi
 JOB_DIR=$(cd "$JOB_DIR" && pwd -P) || die "cannot resolve the job directory"
 mkdir -p "$STATE_ROOT" || die "cannot create $STATE_ROOT"
 STATE_DIR=$(umask 077; mktemp -d "$STATE_ROOT/$(printf '%s' "$FIND_ID" | tr '/.:' '___')-XXXXXXXX") \
@@ -129,6 +157,14 @@ elif [[ "$LOG_FILE" != /* ]]; then
 fi
 (umask 077; touch "$LOG_FILE") || die "cannot write $LOG_FILE"
 chmod 600 "$LOG_FILE" || die "cannot protect $LOG_FILE"
+source_dir=$(dirname "$(readlink -f "$0")")
+notifier_dir="$STATE_DIR/notifier"
+mkdir -p "$notifier_dir/lib" "$notifier_dir/codex-parent-session" \
+    || die "cannot create the notifier snapshot"
+cp -p "$source_dir/launch.sh" "$notifier_dir/launch.sh" \
+    && cp -p "$source_dir/lib/claude-session.sh" "$notifier_dir/lib/claude-session.sh" \
+    && cp -p "$source_dir/codex-parent-session/"* "$notifier_dir/codex-parent-session/" \
+    || die "cannot save the notifier snapshot"
 ENVIRONMENT_FILE="$STATE_DIR/environment.sh"
 (umask 077; export -p > "$ENVIRONMENT_FILE") || die "cannot save the worker environment"
 option_args=()

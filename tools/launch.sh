@@ -274,22 +274,66 @@ codex_session_process() {
     return 1
 }
 
-dismiss_codex_goal_dialog() {
-    local target=$1 screen attempt
+codex_dialog_options() {
+    local target=$1 choice=${2:-} options selected wanted offset
+    options=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -24 | awk '
+        /^[[:space:]│]*(›|❯|>)?[[:space:]]*[0-9]+[.)][[:space:]]+/ {
+            line = $0
+            selected = line ~ /^[[:space:]│]*(›|❯|>)/
+            sub(/^[[:space:]│]*(›|❯|>)?[[:space:]]*/, "", line)
+            sub(/^[0-9]+[.)][[:space:]]+/, "", line)
+            sub(/[[:space:]│]+$/, "", line)
+            print selected "\t" line
+        }')
+    if [ -z "$choice" ]; then
+        printf '%s\n' "$options"
+        return 0
+    fi
+    selected=$(printf '%s\n' "$options" | awk -F '\t' '$1 == 1 {print NR; exit}')
+    wanted=$(printf '%s\n' "$options" | awk -F '\t' -v choice="$choice" '$2 == choice {print NR; exit}')
+    [ -n "$selected" ] && [ -n "$wanted" ] || return 1
+    offset=$((wanted - selected))
+    while [ "$offset" -gt 0 ]; do
+        tmux send-keys -t "$target" Down || return 1
+        offset=$((offset - 1))
+    done
+    while [ "$offset" -lt 0 ]; do
+        tmux send-keys -t "$target" Up || return 1
+        offset=$((offset + 1))
+    done
+    tmux send-keys -t "$target" Enter
+}
+
+scan_codex_dialogs() {
+    local target=$1 screen options mapping key choice attempt
+    shift
     for ((attempt=0; attempt<3; attempt++)); do
-        screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -12 || true)
+        screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -24 || true)
+        options=$(codex_dialog_options "$target")
         if ! printf '%s\n' "$screen" | grep -Eqi \
-            '(^|[│[:space:]])(leave paused|replace current goal)([?.│[:space:]]|$)'; then
-            return 0
+            '(^|[│[:space:]])(leave paused|replace current goal)([?.│[:space:]]|$)|update available'; then
+            if [ "$(printf '%s\n' "$options" | awk -F '\t' '$1 == 0 || $1 == 1 {n++} END {print n+0}')" -lt 2 ] \
+                || ! printf '%s\n' "$options" | awk -F '\t' '$1 == 1 {found=1} END {exit !found}' \
+                || ! printf '%s\n' "$screen" | grep -Eqi 'press enter|enter continue|esc to (cancel|close|go back)'; then
+                return 0
+            fi
         fi
-        tmux send-keys -t "$target" Escape || die "cannot dismiss the Codex goal dialog"
+        choice=
+        for mapping in "$@"; do
+            key=${mapping%%=*}
+            if printf '%s\n' "$screen" | grep -Fiq -- "$key"; then
+                choice=${mapping#*=}
+                break
+            fi
+        done
+        if [ -n "$choice" ]; then
+            codex_dialog_options "$target" "$choice" || die "cannot select Codex dialog option: $choice"
+        else
+            tmux send-keys -t "$target" Escape || die "cannot dismiss the Codex dialog"
+        fi
         sleep 0.5
     done
-    screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -12 || true)
-    if printf '%s\n' "$screen" | grep -Eqi \
-        '(^|[│[:space:]])(leave paused|replace current goal)([?.│[:space:]]|$)'; then
-        die "Codex goal dialog did not close"
-    fi
+    die "Codex dialog did not close"
 }
 
 codex_draft() {
@@ -301,6 +345,20 @@ codex_draft() {
         | sed -e 's/^[[:space:]]*›[[:space:]]*//' \
               -e '/^[[:space:]]*Ask Codex to do anything[[:space:]]*$/d' \
               -e '/^[[:space:]]*$/d'
+}
+
+submit_codex_draft() {
+    local target=$1 marker=$2 attempt screen
+    for ((attempt=0; attempt<5; attempt++)); do
+        tmux send-keys -t "$target" Enter || return 1
+        sleep 2
+        scan_codex_dialogs "$target" "Update available=Skip until next version" "Leave paused=Leave paused" "Replace current goal=Keep the current goal"
+        screen=$(codex_draft "$target")
+        if [[ "$screen" != *"$marker"* ]]; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 wait_for_codex_draft() {
@@ -402,7 +460,7 @@ launch_codex() {
         [ "$(pane_command "$target")" = codex ] || die "Codex did not start in $target"
         for ((tries=0; tries<100; tries++)); do
             screen=$(tmux capture-pane -p -t "$target" 2>/dev/null || true)
-            dismiss_codex_goal_dialog "$target"
+            scan_codex_dialogs "$target" "Update available=Skip until next version" "Leave paused=Leave paused" "Replace current goal=Keep the current goal"
             screen=$(tmux capture-pane -p -t "$target" 2>/dev/null || true)
             if printf '%s\n' "$screen" | grep -q '›'; then
                 break
@@ -411,8 +469,11 @@ launch_codex() {
         done
         [ "$tries" -lt 100 ] || die "Codex did not become ready in $target"
     fi
+    target=$(tmux display-message -p -t "$target" '#{pane_id}') \
+        || die "cannot resolve the Codex notification pane"
+    echo "Codex notification target: $target"
     leave_scroll_mode "$target"
-    dismiss_codex_goal_dialog "$target"
+    scan_codex_dialogs "$target" "Update available=Skip until next version" "Leave paused=Leave paused" "Replace current goal=Keep the current goal"
     screen=$(tmux capture-pane -p -t "$target" 2>/dev/null | tail -12 | tr '\n' ' ' || true)
     if [[ "$screen" == *"This sub-agent is controlled by its parent"* ]]; then
         tmux send-keys -t "$target" Escape || die "cannot leave the Codex sub-agent view"
@@ -426,12 +487,6 @@ launch_codex() {
         RESUME_TEXT=$(printf '%s\n' "$RESUME_TEXT" | sed -E 's/ Run folder: `[^`]*`\.//')
         wait_for_codex_draft "$target" || die "cannot wait for the Codex draft"
     fi
-    if $RESUME_GOAL && ! $CODEX_HAS_DRAFT; then
-        tmux send-keys -t "$target" -l "/goal resume" || die "cannot type the Codex goal command"
-        tmux send-keys -t "$target" Enter || die "cannot submit the Codex goal command"
-        sleep 1
-        dismiss_codex_goal_dialog "$target"
-    fi
     if [ -n "$RESUME_TEXT" ]; then
         if ! $CODEX_HAS_DRAFT; then
             wait_for_codex_draft "$target" || die "cannot wait for the Codex draft"
@@ -439,13 +494,22 @@ launch_codex() {
         if [[ "$RESUME_TEXT" == '#:'* ]]; then
             tmux send-keys -t "$target" -l ' #: auto notify; ' \
                 || die "cannot type the Codex notification prefix"
+            for ((tries=0; tries<10; tries++)); do
+                sleep 0.2
+                screen=$(codex_draft "$target")
+                if [[ "$screen" == *'#: auto notify;'* ]]; then
+                    break
+                fi
+            done
+            [ "$tries" -lt 10 ] || die "Codex notification prefix did not appear in $target"
             sleep 5
+            scan_codex_dialogs "$target" "Update available=Skip until next version" "Leave paused=Leave paused" "Replace current goal=Keep the current goal"
             if [ -n "${CODEX_DRAFT_WAIT_LOG:-}" ]; then
                 printf '5\n' >> "$CODEX_DRAFT_WAIT_LOG"
             fi
             screen=$(codex_draft "$target")
             if [[ "$screen" != *'#: auto notify;'* ]]; then
-                echo "Codex notification cancelled."
+                echo "Codex notification prefix was removed from $target."
                 return 0
             fi
             RESUME_TEXT=${RESUME_TEXT:2}
@@ -454,21 +518,23 @@ launch_codex() {
             RESUME_TEXT=" $RESUME_TEXT"
         fi
         tmux send-keys -t "$target" -l "$RESUME_TEXT" || die "cannot type the Codex prompt"
-        sleep 1
-        tmux send-keys -t "$target" Enter || die "cannot submit the Codex prompt"
-        sleep 1
-        marker=$(printf '%s\n' "$RESUME_TEXT" | sed -n '/[^[:space:]]/{p;q;}' | cut -c1-40)
-        screen=$(tmux capture-pane -p -t "$target" 2>/dev/null || true)
-        if [ -n "$marker" ] && printf '%s\n' "$screen" | awk '/›/{line=$0} END {print line}' | grep -Fq -- "$marker"; then
-            tmux send-keys -t "$target" Enter || die "cannot submit the Codex prompt"
-        fi
+        marker=$(printf '%s\n' "$RESUME_TEXT" | sed -n '/[^[:space:]]/{p;q;}' | cut -c1-30)
+        for ((tries=0; tries<30; tries++)); do
+            screen=$(codex_draft "$target")
+            if [[ "$screen" == *"$marker"* ]]; then
+                break
+            fi
+            sleep 1
+        done
+        [ "$tries" -lt 30 ] || die "Codex notification did not appear in the draft"
+        sleep 2
+        submit_codex_draft "$target" "$marker" || die "Codex notification remains in the draft"
     fi
-    if $RESUME_GOAL && $CODEX_HAS_DRAFT; then
+    if $RESUME_GOAL; then
         tmux send-keys -t "$target" -l "/goal resume" || die "cannot type the Codex goal command"
-        sleep 1
-        tmux send-keys -t "$target" Enter || die "cannot submit the Codex goal command"
-        sleep 1
-        dismiss_codex_goal_dialog "$target"
+        sleep 2
+        submit_codex_draft "$target" '/goal resume' || die "Codex goal command remains in the draft"
+        echo "Codex goal resume submitted."
     fi
     echo "Codex prompt delivered."
 }
