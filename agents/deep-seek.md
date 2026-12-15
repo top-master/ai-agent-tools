@@ -43,6 +43,52 @@ its absence reads as a refusal to do the work.
 The same holds for a name the prompt spells differently than the code does: it
 asks for that spelling to work, not for a spelling lesson.
 
+### Change only the part the user names
+
+When the user says "partly" and then lists the parts, undo or change only those
+parts and keep the rest of the change. "No need for `this->` and comment
+wrapping" is two removals, not a revert of the whole file. A full revert throws
+away work the user wanted, and it reads as if the list was not read.
+
+### Keep a requested change, and split off its churn
+
+When a requested change also brings a large diff, such as a formatter reflow
+that touches hundreds of lines, keep the requested change. Put the reflow in
+its own commit and say there that it is not worth keeping, since a commit can
+be reverted on its own. Never undo the request, and never leave it half done,
+to keep a diff small.
+
+### Regenerate a generated build file, never patch it
+
+When a generated build file fails on a stale entry, a missing source, or a
+source the tree no longer has, run its generator again for the current tree.
+Do not edit that file by hand, do not delete its stale lines with a script,
+and do not write the missing entries yourself. A patched generated file keeps
+a second difference between the tree and the build out of sight, such as an
+object file of a source that the tree no longer has.
+
+### Carry a field's documentation when moving it
+
+When a field or variable moves into another structure, move its doc comment
+with it and attach the comment to the new field. Do not leave the comment on
+the old container, and do not replace the per-field comments with one block
+above the structure. This holds for every kind of move, including parallel
+helpers folded into one entry.
+
+## Waiting
+
+### Wait on the result of a command, not on the clock
+
+Never wait for a background command with a fixed `sleep` and no result to
+check. Poll for the file the command writes when it ends, such as its
+exit-code file, and read its log as soon as that file appears. When a bounded
+loop must poll, poll for that result and add a limit that stops the loop.
+
+A fixed wait costs the whole time even when the work ends early, gives no
+proof that it ended, and hides a hang until the wait runs out. Run a command
+in the foreground with a timeout that fits its work when its status is needed
+at once.
+
 ## Writing
 
 ### Write a rule as an instruction
