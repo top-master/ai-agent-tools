@@ -7,6 +7,12 @@ project's qmake files. Read them before writing qmake: several of its behaviours
 are surprising and fail **silently** — a wrong result, not an error — so verify
 non-trivial logic with `qmake -E` rather than assuming.
 
+## Space qmake conditions
+
+Put spaces around `:` between qmake conditions and after the `!` negation
+operator, as in `isXD : ! if(qt_static : qt_static_openssl) {`. Use a
+`CONFIG` value directly as a condition when testing whether it is enabled.
+
 ## Where qmake knowledge lives (comment discipline)
 
 Keep this file the ONE home for qmake's usage and limitations, so a project's
