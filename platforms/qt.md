@@ -13,6 +13,39 @@ The `Lang-rules:` line above is binding: per `../AGENTS.md`, it makes
 set: read and memorize all three before writing any C++, qmake-script, or
 doc-comment here.
 
+## Read now, before following any rule below
+
+FIRST, at the very start of every session and before acting on any other rule
+in this file (before the intent index and before any keyword redirect), read
+each file listed here this turn and hold its rules active for the WHOLE
+session. These are eager, always-on rule sets, NOT lazy "about to <act>"
+redirects that wait for a matching action and NOT prompt-triggered keywords:
+they apply from the first turn to the last, to every comment, every wait, and
+so on. Skipping this up-front read — or deferring one of these files until its
+subject happens to come up — is itself a rule break. Memorize them the same way
+as any other rules file (see the memorize discipline under the intent index),
+and re-read on the same staleness check.
+
+~/AGENT-tools/lang/qmake.md
+
+## User-facing qmake names
+
+Do not prefix user-facing qmake options, variables, or functions with `xd_`.
+Name them for their purpose, using an established Qt prefix when appropriate.
+The build handler and its related interfaces are exempt from this rule.
+
+## Redistribute XD OpenSSL for HTTPS
+
+When an XD app uses HTTPS and its QtNetwork loads OpenSSL dynamically, copy
+XD's OpenSSL libraries beside the executable with `copyOpenSSL()`. XD's
+QtNetwork loads only XD's own OpenSSL unless XD was built with
+`QT_CONFIG += openssl_system`. It looks beside the executable first. Warn
+when the copy finds no libraries, since HTTPS otherwise fails at run time.
+
+When QtNetwork was built with both `qt_static` and `qt_static_openssl`, its
+OpenSSL is linked into the static build and does not need those shared files.
+`qt_static` alone does not select static OpenSSL.
+
 ## Qt vs XD detection
 
 The Qt on this machine is one of two builds: stock upstream Qt, or the
@@ -711,6 +744,13 @@ Output paths from the format tool (diagnostics, prompt files, usage guides,
 templates, and unit tests) must always use forward slashes (`/`), never `\` or
 `\\`.
 
+### Run the format tool in `--ai` mode on the requested scope
+
+When a request asks for the format tool's `--ai` mode, run it on the full files
+and/or paths that the request names. Do not narrow it to changed lines with
+`--git`, `-L`, or another diff range unless the user explicitly asks for that
+scope. Handle every request the run reports before finishing.
+
 Everything about writing, marking, building, and running tests lives in the
 subsections below.
 
@@ -767,6 +807,9 @@ the **Qt vs XD detection** rule above first, then follow `$isXD`:
   `->Not->toBeNull()`, `->toEndWith(x)` / `->toStartWith(x)` /
   `->toBeEmpty()`, `->toBeGreaterOrEqual(n)`. They read as one line and
   give richer failure messages than the bare macros.
+  For a fixed context message, use `->withContext("message")` directly.
+  Use the callable overload when the message must be built, such as by
+  concatenating values.
 - **Stock Qt (`$isXD` false):** `qExpect` does not exist and will not
   compile — fall back to the stock `QTest` macros. Map each matcher
   back: `->toEqual(b)` -> `QCOMPARE(a, b)`; `->toBeTruthy()` /
