@@ -26,6 +26,8 @@ ARG WITH_NASM=1
 # gcc-mingw behaviour (wine.sh --gcc). A clang image still installs gcc-mingw for
 # its sysroot/libstdc++ and can switch to gcc per-run via $XD_MINGW_TOOLCHAIN.
 ARG DEFAULT_MINGW=clang
+ARG WITH_PHP=0
+ARG EXTRA_PACKAGES=""
 
 # Wine lives in Debian's `contrib` component; the 32-bit runtime also needs the
 # i386 architecture, added only when 32-bit is selected. debian:12-slim ships
@@ -73,6 +75,17 @@ RUN if [ "$WITH_MINGW" = "1" ] && [ "$DEFAULT_MINGW" = "clang" ]; then \
         ln -sf /usr/local/lib/mingw-clang-wrapper.sh "/usr/local/bin/$t-gcc"; \
         ln -sf /usr/local/lib/mingw-clang-wrapper.sh "/usr/local/bin/$t-g++"; \
       done; \
+    fi
+
+RUN set -e; if [ "$WITH_PHP" = "1" ] || [ -n "$EXTRA_PACKAGES" ]; then \
+      apt-get update; \
+      if [ "$WITH_PHP" = "1" ]; then \
+        apt-get install -y --no-install-recommends php-cli php-curl php-mysql php-mbstring php-xml php-zip; \
+      fi; \
+      if [ -n "$EXTRA_PACKAGES" ]; then \
+        apt-get install -y --no-install-recommends $EXTRA_PACKAGES; \
+      fi; \
+      rm -rf /var/lib/apt/lists/*; \
     fi
 
 # Wine writes its prefix under $HOME; give it a stable one, and disable the

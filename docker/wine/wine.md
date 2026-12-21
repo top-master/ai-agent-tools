@@ -43,6 +43,9 @@ container, belongs to the user who ran them, never root, even under `sudo`:
 ```
 ./wine.sh            # build if missing, else reuse   -> agent-tools:wine
 ./wine.sh --mingw    # same, with the MinGW compiler   -> agent-tools:wine-mingw
+./wine.sh --mingw --php  # add PHP and common extensions to the selected image
+./wine.sh --install=<package> # add an operating-system package; repeatable
+./wine.sh --name=<image> # use a different image name
 ./wine.sh --export   # build if missing, then archive it (docker export|bzip2)
 ./wine.sh --force    # rebuild even if it already exists
 ./wine.sh --delete   # remove the image (CLEANUP ONLY -- see below)
@@ -63,6 +66,12 @@ carries `g++-mingw-w64` + `make`/`cmake` so you can *cross-compile* the Windows
 binary in the same image before running it. Build the `--mingw` variant only
 when you actually need to compile; use plain `agent-tools:wine` to just run a
 `.exe` someone already produced.
+
+Use the default image name. AI agents must not pass `--name` unless they have
+confirmed that enough disk and other resources exist to retain both images.
+`--php` adds PHP and common extensions. `--install` adds each named package;
+it does not add Qt or XD automatically. Adding packages rebuilds the selected
+image while preserving its recorded PHP and package selections.
 
 **MinGW arch: `--no-32bit` / `--no-64bit` (aliases below).** With `--mingw`, both
 the 64-bit (`x86_64-w64-mingw32-`) and 32-bit (`i686-w64-mingw32-`) cross
@@ -287,6 +296,9 @@ DOCKER="sudo docker" ./test-xd-network.sh            # build XD's openssl module
   `libwinpthread-1.dll`) on `WINEPATH`, just like the toolchain's `bin` dir on
   `PATH` does on a Windows machine, so a MinGW-built exe needs no copies of
   them. Plain runs use `wine`.
+- **`--php`** -- require PHP in the selected image before starting the binary.
+- **`--name=<image>`** -- select a different image; the resource rule above applies.
+- **`--env=NAME=VALUE`** -- pass an environment variable to the container.
 - **`--auth`** -- runs the exe under `xvfb-run`, a virtual display (it needs the
   image's `xauth`), so GUI-touching QtTest binaries work headlessly. Leave it
   off for a console-only test: the exe then runs straight under `wine`.
@@ -301,6 +313,9 @@ A Windows Qt/XD binary needs its Qt DLLs at run time. Rather than copy them,
          --forward="$(xd/build.sh --get=bin-dir)" \
          --forward="$(xd/build.sh --get=lib-dir)"
 ```
+
+Forward XD for its Qt libraries and tools; do not install `qtbase5-dev` into the
+Wine image merely to supply a Qt dependency that the forwarded XD provides.
 
 `xd/build.sh --get=bin-dir|lib-dir|build-dir` prints the path and exits without
 building, so you never hardcode where XD lives. Forwarding `bin/` + `lib/` puts
@@ -356,6 +371,34 @@ project's Windows tests** -- client-windows is used only so no detail is skipped
    machine or emulator involved. The same `--forward XD + --run the .exe` shape
    works for any XD/Qt `.pro` project; forward whatever DLL dirs that project's
    framework was built into.
+
+## Xray: VLESS REALITY
+
+Build the Wine image with PHP and the local fixture's dependencies:
+
+```sh
+./wine.sh --mingw --php --install=mariadb-server --install=mariadb-client \
+  --install=curl --install=python3 --install=unzip --install=openssl
+```
+
+Build XD for Windows and the native server SyncTool. Prepare the web
+repository's dependencies and `server-xray/.env`, as for the Android fixture.
+Run the main Windows test executable with the REALITY case enabled:
+
+```sh
+./run-reality.sh
+./run-reality.sh --real 127.0.0.1
+```
+
+`--client=<path>` selects a client checkout; `CLIENT_WINDOWS_DIR` supplies its
+default. `--real`, also spelled `--server`, checks the IP reported by
+`psip.me`. Without it the test compares `example.com` through the local server
+and directly after it stops. Set `SYNCTOOL_BIN` to use another native SyncTool,
+or `XRAY_BIN` to forward an existing Linux Xray executable.
+
+The REALITY case uses a SoftEther session and a packet adapter in the test
+process. Wine does not provide the Windows VPN network driver, so it does not
+validate driver installation or Windows network routing.
 
 ## host_build: build tools run native, never under Wine
 

@@ -623,6 +623,13 @@ if [ "$testmode" -eq 1 ] || [ "$project_set" -eq 1 ]; then
         # when qmake is an ordinary build and the directory is absent.
         [ -d "$HOME/.fil-c" ] && mounts="$mounts -v $HOME/.fil-c:$HOME/.fil-c"
         [ "$mode_xd" = 0 ] && mounts="$mounts -v $proj_parent:$proj_parent"
+        if [ "$mode_xd" = 0 ]; then
+            # Nested repositories can place their build tree outside the project
+            # parent. Use build-handler's own root calculation for that mount.
+            project_build_root=$(BH_ROOT="$proj_dir"; . "$XD_DIR/tools/build-handler.sh"; bh_build_dir_root "$proj_dir")
+            mkdir_owned "$project_build_root"
+            mounts="$mounts -v $project_build_root:$project_build_root"
+        fi
         # An XD-internal project's build dir sits outside both mounts above.
         [ "$xd_internal" = 1 ] && mounts="$mounts -v $(dirname "$proj_build"):$(dirname "$proj_build")"
         [ -d "$compat_dir" ] && mounts="$mounts -v $compat_dir:$compat_dir:ro"
