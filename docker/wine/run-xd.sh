@@ -27,6 +27,7 @@
 #             [--no-32bit|--no-64bit] \
 #             [--release|--release-only] [--to <dir>] [--extract <file>]... \
 #             [--cross=<prefix>] [--image=<img>] [--xd=<dir>] \
+#             [--filc] \
 #             [-- <extra build.sh args>]
 #
 #   --no-cross-compile builds for the HOST (linux) with the native toolchain
@@ -97,6 +98,7 @@ image=agent-tools:wine-mingw
 watch=0
 cross=1          # --no-cross-compile: build for the host (linux), not win32
 nodocker=0       # --no-docker: run the SAME shared build on the host, not the image
+with_filc=0
 mingw_tc=        # --gcc/--clang: cross toolchain; empty = the image's baked default
 nobuild=0        # --no-build: only report build status, never build
 forcebuild=0     # --build: build even if already complete (build.sh decides rebuilds)
@@ -190,6 +192,7 @@ while [ $# -gt 0 ]; do
         --no-cross-compile)  cross=0 ;;
         --docker)            nodocker=0 ;;
         --no-docker)         nodocker=1 ;;
+        --filc)              with_filc=1 ;;
         # Cross toolchain: the image defaults to clang (does MSVC SEH); --gcc picks
         # the gcc-mingw toolchain (the clang image carries both, dispatched by
         # $XD_MINGW_TOOLCHAIN, which the image's ${triple}-gcc/-g++ wrappers read).
@@ -251,6 +254,19 @@ esac
     echo "run-xd.sh: no build.sh under XD_DIR=$XD_DIR" >&2; exit 1; }
 
 DOCKER=${DOCKER:-docker}
+. "$SCRIPT_DIR/filc.sh"
+prepare_filc() {
+    filc_mount_arg=
+    [ "$with_filc" = 1 ] || return 0
+    if [ "$nodocker" = 1 ]; then
+        filc_ensure_host
+        return $?
+    fi
+    # shellcheck disable=SC2086  # img_arch_flag contains separate options.
+    DOCKER="$DOCKER" "$SCRIPT_DIR/wine.sh" --mingw --name="$image" \
+        --filc $img_arch_flag || return 1
+    filc_mount_arg=$(filc_forward "$image") || return 1
+}
 # Cross toolchain override forwarded to the image's ${triple}-gcc/-g++ wrappers
 # (docker: an -e flag; --no-docker: exported before the shared build runs).
 tc_env=; [ -n "$mingw_tc" ] && tc_env="-e XD_MINGW_TOOLCHAIN=$mingw_tc"
@@ -358,6 +374,7 @@ if [ "$testmode" -eq 1 ] || [ "$project_set" -eq 1 ]; then
             || { echo "run-xd.sh: image build failed" >&2; exit 1; }
     fi
 
+    prepare_filc || exit 1
     # Stale foreign .prl cleanup on XD's lib -- only when cross-linking XD's win32
     # libs (a native build wants the native .prl kept in place).
     if [ "$cross" -eq 1 ] && [ -d "$XD_DIR/lib" ]; then
@@ -617,6 +634,7 @@ if [ "$testmode" -eq 1 ] || [ "$project_set" -eq 1 ]; then
         # out-of-source build/ sibling, whatever -mode suffix the template picks);
         # XD + XD build dir are always mounted. Overlaps are harmless (same paths).
         mounts="-v $XD_DIR:$XD_DIR -v $BUILD_DIR:$BUILD_DIR"
+        [ -z "$filc_mount_arg" ] || mounts="$mounts -v $filc_mount_arg"
         # A Fil-C-built qmake (bin/qmake-linux from --memory-safe) is a native ELF
         # whose interpreter lives under ~/.fil-c at an absolute path baked into the
         # binary; mount it so the binary can exec in the image. Unused (harmless)
@@ -692,6 +710,8 @@ if [ "$nodocker" -eq 0 ] && ! $DOCKER image inspect "$image" >/dev/null 2>&1; th
         || { echo "run-xd.sh: image build failed" >&2; exit 1; }
 fi
 
+prepare_filc || exit 1
+
 # 1. Move aside any stale, foreign-platform .prl. A .prl records a lib's
 #    transitive link inputs; a win32 build reads them via link_prl. A leftover
 #    native one makes the win32 link pull a Unix target/flag -- the native .so
@@ -737,6 +757,7 @@ run_build() {
         # Mount ~/.fil-c so a Fil-C-built qmake can exec (see the mounts= block above).
         filc_mount=""
         [ -d "$HOME/.fil-c" ] && filc_mount="-v $HOME/.fil-c:$HOME/.fil-c"
+        [ -z "$filc_mount_arg" ] || filc_mount="$filc_mount -v $filc_mount_arg"
         # shellcheck disable=SC2086  # $tc_env and $filc_mount are intentionally word-split.
         $DOCKER run --rm \
             --user "$owner_uid:$owner_gid" \

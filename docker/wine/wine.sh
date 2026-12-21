@@ -11,6 +11,7 @@
 #   ./wine.sh              build if missing (reuse if present) -> agent-tools:wine
 #   ./wine.sh --mingw      same, with the MinGW cross-compiler -> agent-tools:wine-mingw
 #   ./wine.sh --php        add PHP and common extensions
+#   ./wine.sh --filc       forward host Fil-C, or install it for a foreign image
 #   ./wine.sh --install=<package>  add a package (repeatable)
 #   ./wine.sh --name=<image>       select an image name
 #
@@ -45,6 +46,7 @@ cd "$(dirname "$0")"
 
 with_mingw=0
 with_php=0
+with_filc=0
 extra_packages=()
 custom_name=
 force=0
@@ -60,6 +62,7 @@ while [ "$#" -gt 0 ]; do
   case "$arg" in
     --mingw)     with_mingw=1 ;;
     --php)       with_php=1 ;;
+    --filc)      with_filc=1 ;;
     --name=*)    custom_name=${arg#--name=}; [ -n "$custom_name" ] || { echo '--name requires an image name' >&2; exit 2; } ;;
     --name)      [ "$#" -ge 2 ] && [ -n "$2" ] || { echo '--name requires an image name' >&2; exit 2; }; shift; custom_name=$1 ;;
     --install=*) extra_packages+=("${arg#--install=}") ;;
@@ -98,6 +101,7 @@ fi
 tag="agent-tools:wine"; [ "$with_mingw" = 1 ] && tag="agent-tools:wine-mingw"
 [ -z "$custom_name" ] || tag=$custom_name
 DOCKER="${DOCKER:-docker}"
+. ./filc.sh
 
 image_exists() { $DOCKER image inspect "$tag" >/dev/null 2>&1; }
 
@@ -111,6 +115,21 @@ fi
 
 # Build once; reuse thereafter.
 installed_php=$($DOCKER image inspect --format '{{ index .Config.Labels "agent-tools.php" }}' "$tag" 2>/dev/null || true)
+installed_filc=$($DOCKER image inspect --format '{{ index .Config.Labels "agent-tools.filc" }}' "$tag" 2>/dev/null || true)
+image_arch=$($DOCKER image inspect --format '{{.Architecture}}' "$tag" 2>/dev/null || true)
+if [ -z "$image_arch" ]; then
+  image_arch=${DOCKER_DEFAULT_PLATFORM:-}
+  image_arch=${image_arch##*/}
+  [ -n "$image_arch" ] || image_arch=$($DOCKER info --format '{{.Architecture}}')
+fi
+install_filc=0
+if [ "$with_filc" = 1 ]; then
+  if filc_same_arch "$image_arch"; then
+    filc_ensure_host
+  else
+    install_filc=1
+  fi
+fi
 installed_packages=$($DOCKER image inspect --format '{{ index .Config.Labels "agent-tools.packages" }}' "$tag" 2>/dev/null || true)
 [ "$installed_packages" = '<no value>' ] && installed_packages=""
 packages_to_install="$installed_packages"
@@ -122,16 +141,22 @@ for package in "${extra_packages[@]}"; do
 done
 if image_exists && [ "$force" = 0 ] \
   && { [ "$with_php" = 0 ] || [ "$installed_php" = 1 ]; } \
+  && { [ "$install_filc" = 0 ] || [ "$installed_filc" = 1 ]; } \
   && [ "$installed_packages" = "$packages_to_install" ]; then
   echo ">> '$tag' already built -- reusing (pass --force to rebuild)."
 else
   [ "$installed_php" = 1 ] && with_php=1
+  if [ "$installed_filc" = 1 ] && ! filc_same_arch "$image_arch"; then install_filc=1; fi
   echo ">> building '$tag' (mingw=$with_mingw toolchain=$default_mingw x86_64=$arch_x86_64 i686=$arch_i686) ..."
-  DOCKER_BUILDKIT=0 $DOCKER build -t "$tag" \
+  DOCKER_BUILDKIT=0 $DOCKER build --platform "linux/$image_arch" -t "$tag" \
     --build-arg "WITH_MINGW=$with_mingw" \
     --build-arg "WITH_PHP=$with_php" \
+    --build-arg "WITH_FILC=$install_filc" \
+    --build-arg "FILC_VERSION=${FILC_LIGHT_VERSION:-0.686}" \
+    --build-arg "FILC_RELEASE_URL=${FILC_LIGHT_RELEASE_URL:-https://github.com/top-master/fil-c-llvm/releases/latest/download}" \
     --build-arg "EXTRA_PACKAGES=$packages_to_install" \
     --label "agent-tools.php=$with_php" \
+    --label "agent-tools.filc=$install_filc" \
     --label "agent-tools.packages=$packages_to_install" \
     --build-arg "WITH_NASM=$with_nasm" \
     --build-arg "DEFAULT_MINGW=$default_mingw" \

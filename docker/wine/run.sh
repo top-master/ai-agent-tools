@@ -4,6 +4,7 @@
 # layer, not an emulator.
 #
 #   ./run.sh --run=<abs/path.exe> [--forward=<path>]... [--mingw] [--auth] [-- <exe args>]
+#   --filc makes Fil-C available inside the container.
 #   short forms:  -r=<exe>   -f=<path>
 #
 # Each --forward path is bind-mounted at the SAME path inside the container (so
@@ -31,6 +32,7 @@ owner_uid=${SUDO_UID:-$(id -u)}
 owner_gid=${SUDO_GID:-$(id -g)}
 mingw_rt=0
 require_php=0
+require_filc=0
 auth=0
 exe=""
 forwards=()
@@ -47,6 +49,7 @@ while [ $# -gt 0 ]; do
     --forward|-f)     [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }; forwards+=("$2"); shift 2 ;;
     --mingw)          image="agent-tools:wine-mingw"; mingw_rt=1; shift ;;
     --php)            require_php=1; shift ;;
+    --filc)           require_filc=1; shift ;;
     --name=*)         custom_name="${1#*=}"; [ -n "$custom_name" ] || { echo '--name requires an image name' >&2; exit 2; }; shift ;;
     --name)           [ $# -ge 2 ] && [ -n "$2" ] || { echo '--name requires an image name' >&2; exit 2; }; custom_name="$2"; shift 2 ;;
     --env=*)          environment+=(-e "${1#*=}"); shift ;;
@@ -66,6 +69,11 @@ exe="$(abspath "$exe")"
 
 # Bind-mount the exe's dir + every forwarded path at the SAME absolute path.
 mounts=(-v "$(dirname "$exe")":"$(dirname "$exe")")
+if [ "$require_filc" = 1 ]; then
+  . ./filc.sh
+  filc_mount=$(filc_forward "$image")
+  [ -z "$filc_mount" ] || mounts+=(-v "$filc_mount")
+fi
 fwd_dirs=""
 for p in "${forwards[@]}"; do
   ap="$(abspath "$p")"

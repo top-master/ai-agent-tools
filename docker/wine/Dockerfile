@@ -28,6 +28,9 @@ ARG WITH_NASM=1
 ARG DEFAULT_MINGW=clang
 ARG WITH_PHP=0
 ARG EXTRA_PACKAGES=""
+ARG WITH_FILC=0
+ARG FILC_VERSION=0.686
+ARG FILC_RELEASE_URL=https://github.com/top-master/fil-c-llvm/releases/latest/download
 
 # Wine lives in Debian's `contrib` component; the 32-bit runtime also needs the
 # i386 architecture, added only when 32-bit is selected. debian:12-slim ships
@@ -86,6 +89,21 @@ RUN set -e; if [ "$WITH_PHP" = "1" ] || [ -n "$EXTRA_PACKAGES" ]; then \
         apt-get install -y --no-install-recommends $EXTRA_PACKAGES; \
       fi; \
       rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Fil-C-Light publishes an installer package for each Linux architecture.
+RUN set -e; if [ "$WITH_FILC" = "1" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends curl xz-utils; \
+      arch="$(uname -m)"; \
+      mkdir -p /tmp/filc-package; \
+      curl -fL --retry 2 "$FILC_RELEASE_URL/optfil-$FILC_VERSION-linux-$arch.xz" -o /tmp/filc-package/installer.xz; \
+      tar -xJf /tmp/filc-package/installer.xz -C /tmp/filc-package; \
+      archive="$(find /tmp/filc-package -name fil.tar.xz -print -quit)"; \
+      test -n "$archive"; \
+      mkdir -p /opt; tar -xJf "$archive" -C /opt; \
+      /opt/fil/bin/filcc --version >/dev/null; \
+      rm -rf /tmp/filc-package /var/lib/apt/lists/*; \
     fi
 
 # Wine writes its prefix under $HOME; give it a stable one, and disable the
