@@ -27,7 +27,8 @@
 #             [--no-32bit|--no-64bit] \
 #             [--release|--release-only] [--to <dir>] [--extract <file>]... \
 #             [--cross=<prefix>] [--image=<img>] [--xd=<dir>] \
-#             [-- <extra build.sh args>]
+#             [--filc] \
+#             [-- <build.sh args> [-- <make args>]]
 #
 #   --no-cross-compile builds for the HOST (linux) with the native toolchain
 #   instead of cross-compiling to win32 -- no wine, no header shim, no --save-space,
@@ -97,6 +98,7 @@ image=agent-tools:wine-mingw
 watch=0
 cross=1          # --no-cross-compile: build for the host (linux), not win32
 nodocker=0       # --no-docker: run the SAME shared build on the host, not the image
+with_filc=0
 mingw_tc=        # --gcc/--clang: cross toolchain; empty = the image's baked default
 nobuild=0        # --no-build: only report build status, never build
 forcebuild=0     # --build: build even if already complete (build.sh decides rebuilds)
@@ -110,6 +112,7 @@ project_set=0
 # them into a script a shell parses again (`sh -c`, the container script); so an
 # argument with a space, `(`, `|`, or a quote reaches build.sh as one argument.
 extra=
+extra_make=
 shell_quote() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
@@ -160,6 +163,7 @@ TAB=$(printf '\t')
 # debug run via the XD_DEBUG_CMD hook instead), so this never recurses.
 for _a in "$@"; do
     case "$_a" in
+        --) break ;;
         --debug|--debug=*|--view=*)
             exec "$SCRIPT_DIR/debug-xd.sh" "$@" ;;
     esac
@@ -190,6 +194,7 @@ while [ $# -gt 0 ]; do
         --no-cross-compile)  cross=0 ;;
         --docker)            nodocker=0 ;;
         --no-docker)         nodocker=1 ;;
+        --filc)              with_filc=1 ;;
         # Cross toolchain: the image defaults to clang (does MSVC SEH); --gcc picks
         # the gcc-mingw toolchain (the clang image carries both, dispatched by
         # $XD_MINGW_TOOLCHAIN, which the image's ${triple}-gcc/-g++ wrappers read).
@@ -212,7 +217,13 @@ while [ $# -gt 0 ]; do
         --extract=*) extracts="${extracts:+$extracts$NL}${dest}${TAB}${1#*=}" ;;
         --)         shift
                     for _a in "$@"; do
-                        extra="${extra:+$extra }$(shell_quote "$_a")"
+                        if [ -n "$extra_make" ]; then
+                            extra_make="$extra_make $(shell_quote "$_a")"
+                        elif [ "$_a" = -- ]; then
+                            extra_make=--
+                        else
+                            extra="${extra:+$extra }$(shell_quote "$_a")"
+                        fi
                     done
                     break ;;
         *)          echo "run-xd.sh: unknown argument: $1" >&2; exit 2 ;;
@@ -230,7 +241,7 @@ else
 fi
 
 # The win32 spec forces CONFIG+=debug_and_release (both variants), so a single
-# variant means stripping that (and build_all) via qmake args after XD build.sh's
+# variant means stripping that (and build_all) via qmake args before XD build.sh's
 # `--`, and letting XD build.sh's own --debug (its default) / --release pick which
 # variant, so XD build.sh and qmake agree on debug-vs-release. "both" keeps the
 # spec default. (XD build.sh = the framework builder run in-container, NOT the
@@ -247,10 +258,32 @@ case "$mode" in
     both)    bmodeflag=  ;          modecfg= ;;
 esac
 
+# IMPORTANT: Apply mode settings only to cross builds that set them.
+# Keep the mode settings on the qmake side of the make argument separator.
+if [ "$cross" -eq 1 ] && [ -n "$modecfg" ]; then
+    extra="${extra:+$extra }$modecfg"
+fi
+if [ -n "$extra_make" ]; then
+    extra="${extra:+$extra }$extra_make"
+fi
+
 [ -f "$XD_DIR/build.sh" ] || {
     echo "run-xd.sh: no build.sh under XD_DIR=$XD_DIR" >&2; exit 1; }
 
 DOCKER=${DOCKER:-docker}
+. "$SCRIPT_DIR/filc.sh"
+prepare_filc() {
+    filc_mount_arg=
+    [ "$with_filc" = 1 ] || return 0
+    if [ "$nodocker" = 1 ]; then
+        filc_ensure_host
+        return $?
+    fi
+    # shellcheck disable=SC2086  # img_arch_flag contains separate options.
+    DOCKER="$DOCKER" "$SCRIPT_DIR/wine.sh" --mingw --name="$image" \
+        --filc $img_arch_flag || return 1
+    filc_mount_arg=$(filc_forward "$image") || return 1
+}
 # Cross toolchain override forwarded to the image's ${triple}-gcc/-g++ wrappers
 # (docker: an -e flag; --no-docker: exported before the shared build runs).
 tc_env=; [ -n "$mingw_tc" ] && tc_env="-e XD_MINGW_TOOLCHAIN=$mingw_tc"
@@ -358,6 +391,7 @@ if [ "$testmode" -eq 1 ] || [ "$project_set" -eq 1 ]; then
             || { echo "run-xd.sh: image build failed" >&2; exit 1; }
     fi
 
+    prepare_filc || exit 1
     # Stale foreign .prl cleanup on XD's lib -- only when cross-linking XD's win32
     # libs (a native build wants the native .prl kept in place).
     if [ "$cross" -eq 1 ] && [ -d "$XD_DIR/lib" ]; then
@@ -381,14 +415,13 @@ if [ "$testmode" -eq 1 ] || [ "$project_set" -eq 1 ]; then
     xd_test_args="--headless --no-progress"
     [ "$cross" -eq 1 ] && xd_test_args="--cross-compile --save-space $xd_test_args"
     [ -n "$bmodeflag" ] && xd_test_args="$xd_test_args $bmodeflag"
-    xd_test_args="$xd_test_args --test${testsub:+ $testsub}"
+    quoted_testsub=$(shell_quote "$testsub")
+    xd_test_args="$xd_test_args --test${testsub:+ $quoted_testsub}"
     [ -n "$extra" ]   && xd_test_args="$xd_test_args $extra"
-    [ -n "$modecfg" ] && [ "$cross" -eq 1 ] && xd_test_args="$xd_test_args -- $modecfg"
     # build args for the --project build (make check runs separately below).
     pbuild_args="$bhcross --headless --no-progress"
     [ -n "$bmodeflag" ] && pbuild_args="$pbuild_args $bmodeflag"
     [ -n "$extra" ]   && pbuild_args="$pbuild_args $extra"
-    [ -n "$modecfg" ] && [ "$cross" -eq 1 ] && pbuild_args="$pbuild_args -- $modecfg"
 
     proj_parent=$(dirname "$proj_dir")
     triple=${prefix%-}   # cross prefix without the trailing '-' (the target triple)
@@ -397,8 +430,8 @@ if [ "$testmode" -eq 1 ] || [ "$project_set" -eq 1 ]; then
       set -e
       XD="'"$XD_DIR"'"; PRJ="'"$project"'"; PRJDIR="'"$proj_dir"'"; PBUILD="'"$proj_build"'"
       MODE_XD='"$mode_xd"'; DO_BUILD='"$do_build"'; DO_TEST='"$testmode"'
-      TESTSUB="'"$testsub"'"; TESTALL='"$testall"'; CROSS='"$cross"'
-      BHCROSS="'"$bhcross"'"; XDINT='"$xd_internal"'
+      TESTSUB='"$quoted_testsub"'; TESTALL='"$testall"'; CROSS='"$cross"'
+      XDINT='"$xd_internal"'
       TRIPLE="'"$triple"'"; PRJPARENT="'"$proj_parent"'"; COMPAT="'"$compat_dir"'"
       QM="$XD/bin/qmake-linux"; SPEC="$XD/mkspecs/linux-g++"
       # Writable HOME (a --user uid cannot write /opt or /tmp): used BOTH for the
@@ -453,7 +486,7 @@ if [ "$testmode" -eq 1 ] || [ "$project_set" -eq 1 ]; then
       tmpl=$( cd "$PBUILD" && "$QM" -E -spec "$SPEC" "$PRJ" 2>/dev/null | sed -n "s/^TEMPLATE = //p" | head -1 )
       [ "$tmpl" = subdirs ] && bht=bh_template_subdirs || bht=bh_template_app
       # Exact out-of-source build dir (subshell: --get prints it then exit 0).
-      BD=$( $bht "$PRJ" --get=build-dir $BHCROSS 2>/dev/null | tail -1 )
+      BD=$( $bht "$PRJ" --get=build-dir '"$pbuild_args"' 2>/dev/null | tail -1 )
       [ -n "$BD" ] || { echo "run-xd.sh: cannot resolve build dir for $PRJ" >&2; exit 1; }
 
       if [ "$CROSS" = 1 ]; then
@@ -617,6 +650,7 @@ if [ "$testmode" -eq 1 ] || [ "$project_set" -eq 1 ]; then
         # out-of-source build/ sibling, whatever -mode suffix the template picks);
         # XD + XD build dir are always mounted. Overlaps are harmless (same paths).
         mounts="-v $XD_DIR:$XD_DIR -v $BUILD_DIR:$BUILD_DIR"
+        [ -z "$filc_mount_arg" ] || mounts="$mounts -v $filc_mount_arg"
         # A Fil-C-built qmake (bin/qmake-linux from --memory-safe) is a native ELF
         # whose interpreter lives under ~/.fil-c at an absolute path baked into the
         # binary; mount it so the binary can exec in the image. Unused (harmless)
@@ -692,6 +726,8 @@ if [ "$nodocker" -eq 0 ] && ! $DOCKER image inspect "$image" >/dev/null 2>&1; th
         || { echo "run-xd.sh: image build failed" >&2; exit 1; }
 fi
 
+prepare_filc || exit 1
+
 # 1. Move aside any stale, foreign-platform .prl. A .prl records a lib's
 #    transitive link inputs; a win32 build reads them via link_prl. A leftover
 #    native one makes the win32 link pull a Unix target/flag -- the native .so
@@ -711,13 +747,11 @@ if [ "$cross" -eq 1 ] && [ -d "$libdir" ]; then
 fi
 
 # 2 + 3. Build in the image, forwarding only XD and its build dir. Extra build.sh
-# args (after run-xd.sh's `--`) go before the mode CONFIG, which sits after
-# build.sh's own `--` so qmake receives it.
+# args (after run-xd.sh's `--`) go before the mode CONFIG for qmake.
 buildargs="--headless --no-progress"
 [ "$cross" -eq 1 ]  && buildargs="--cross-compile --save-space $buildargs"
 [ -n "$bmodeflag" ] && buildargs="$buildargs $bmodeflag"
 [ -n "$extra" ]     && buildargs="$buildargs $extra"
-[ -n "$modecfg" ] && [ "$cross" -eq 1 ] && buildargs="$buildargs -- $modecfg"
 mkdir_owned "$BUILD_DIR"
 # Cross needs the CROSS_COMPILE qmake property (the only channel that reaches
 # sub-projects under qmake -r); native builds with the host toolchain, no prop.
@@ -737,6 +771,7 @@ run_build() {
         # Mount ~/.fil-c so a Fil-C-built qmake can exec (see the mounts= block above).
         filc_mount=""
         [ -d "$HOME/.fil-c" ] && filc_mount="-v $HOME/.fil-c:$HOME/.fil-c"
+        [ -z "$filc_mount_arg" ] || filc_mount="$filc_mount -v $filc_mount_arg"
         # shellcheck disable=SC2086  # $tc_env and $filc_mount are intentionally word-split.
         $DOCKER run --rm \
             --user "$owner_uid:$owner_gid" \

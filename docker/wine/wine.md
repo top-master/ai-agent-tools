@@ -44,6 +44,7 @@ container, belongs to the user who ran them, never root, even under `sudo`:
 ./wine.sh            # build if missing, else reuse   -> agent-tools:wine
 ./wine.sh --mingw    # same, with the MinGW compiler   -> agent-tools:wine-mingw
 ./wine.sh --mingw --php  # add PHP and common extensions to the selected image
+./wine.sh --mingw --filc # make Fil-C-Light available
 ./wine.sh --install=<package> # add an operating-system package; repeatable
 ./wine.sh --name=<image> # use a different image name
 ./wine.sh --export   # build if missing, then archive it (docker export|bzip2)
@@ -72,6 +73,28 @@ confirmed that enough disk and other resources exist to retain both images.
 `--php` adds PHP and common extensions. `--install` adds each named package;
 it does not add Qt or XD automatically. Adding packages rebuilds the selected
 image while preserving its recorded PHP and package selections.
+
+`--filc` makes Fil-C-Light available to the Wine container. When the image's
+Linux architecture matches the host, `run.sh --filc` and `run-xd.sh --filc`
+mount the host `/opt/fil` read-only. If it is missing, the scripts reuse a valid
+`~/projects/fil-c-light` checkout or clone it there, then run its
+`build.sh --no-build --install` to install the published package. An existing
+directory that is not that checkout is left untouched and stops the run. For a
+different image architecture,
+`wine.sh --filc` installs the matching published Fil-C-Light package into the
+image, and the runners use that installation. This comparison concerns the
+Linux image architecture, independently of the Windows MinGW target.
+
+For a manual reinstall, `~/projects/fil-c-light/build.sh --no-build --install`
+already removes its own unpacked staging files after a successful install.
+It copies over `/opt/fil` without emptying it, so unrelated existing files stay.
+If a test mounts a separate temporary directory at `/opt/fil`, the test owns
+that directory and must unmount it and remove its root-owned contents as root.
+
+`run-xd.sh --filc` prepares the selected image automatically. For `run.sh`,
+prepare it first with `wine.sh --filc`. Set `FILC_LIGHT_RELEASE_URL` when the
+published package must be fetched from another release mirror. Set
+`FILC_LIGHT_VERSION` to select another published Fil-C upstream version.
 
 **MinGW arch: `--no-32bit` / `--no-64bit` (aliases below).** With `--mingw`, both
 the 64-bit (`x86_64-w64-mingw32-`) and 32-bit (`i686-w64-mingw32-`) cross
@@ -297,6 +320,7 @@ DOCKER="sudo docker" ./test-xd-network.sh            # build XD's openssl module
   `PATH` does on a Windows machine, so a MinGW-built exe needs no copies of
   them. Plain runs use `wine`.
 - **`--php`** -- require PHP in the selected image before starting the binary.
+- **`--filc`** -- make Fil-C-Light available as described above.
 - **`--name=<image>`** -- select a different image; the resource rule above applies.
 - **`--env=NAME=VALUE`** -- pass an environment variable to the container.
 - **`--auth`** -- runs the exe under `xvfb-run`, a virtual display (it needs the
