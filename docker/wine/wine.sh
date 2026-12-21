@@ -10,6 +10,9 @@
 #
 #   ./wine.sh              build if missing (reuse if present) -> agent-tools:wine
 #   ./wine.sh --mingw      same, with the MinGW cross-compiler -> agent-tools:wine-mingw
+#   ./wine.sh --php        add PHP and common extensions
+#   ./wine.sh --install=<package>  add a package (repeatable)
+#   ./wine.sh --name=<image>       select an image name
 #
 # Cross toolchain (with --mingw): clang by DEFAULT -- it accepts MSVC SEH
 # (__try/__except) that gcc-mingw rejects. `--gcc` (alias `--GCC`) keeps the plain
@@ -41,6 +44,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 with_mingw=0
+with_php=0
+extra_packages=()
+custom_name=
 force=0
 do_export=0
 do_delete=0
@@ -49,9 +55,15 @@ arch_x86_64=1    # default: 64-bit
 arch_i686=0
 with_nasm=1      # nasm assembler: installed by default; --no-asm / --no-nasm drops it
 export_dir="$HOME/projects/docker-images"
-for arg in "$@"; do
+while [ "$#" -gt 0 ]; do
+  arg=$1
   case "$arg" in
     --mingw)     with_mingw=1 ;;
+    --php)       with_php=1 ;;
+    --name=*)    custom_name=${arg#--name=}; [ -n "$custom_name" ] || { echo '--name requires an image name' >&2; exit 2; } ;;
+    --name)      [ "$#" -ge 2 ] && [ -n "$2" ] || { echo '--name requires an image name' >&2; exit 2; }; shift; custom_name=$1 ;;
+    --install=*) extra_packages+=("${arg#--install=}") ;;
+    --install)   [ "$#" -ge 2 ] || { echo '--install requires a package name' >&2; exit 2; }; shift; extra_packages+=("$1") ;;
     --force|--rebuild) force=1 ;;
     --export)    do_export=1 ;;
     --export=*)  do_export=1; export_dir="${arg#--export=}" ;;
@@ -68,6 +80,13 @@ for arg in "$@"; do
     -h|--help)   sed -n '2,31p' "$0"; exit 0 ;;
     *) echo "unknown arg: '$arg' (see $0 --help)" >&2; exit 2 ;;
   esac
+  shift
+done
+
+for package in "${extra_packages[@]}"; do
+  [[ "$package" =~ ^[a-zA-Z0-9][a-zA-Z0-9+.-]*(:[a-zA-Z0-9-]+)?$ ]] || {
+    echo "wine.sh: invalid package name: $package" >&2; exit 2;
+  }
 done
 
 # Refuse dropping both arches -- that would install neither wine nor a compiler.
@@ -77,6 +96,7 @@ if [ "$arch_x86_64" = 0 ] && [ "$arch_i686" = 0 ]; then
 fi
 
 tag="agent-tools:wine"; [ "$with_mingw" = 1 ] && tag="agent-tools:wine-mingw"
+[ -z "$custom_name" ] || tag=$custom_name
 DOCKER="${DOCKER:-docker}"
 
 image_exists() { $DOCKER image inspect "$tag" >/dev/null 2>&1; }
@@ -90,12 +110,29 @@ if [ "$do_delete" = 1 ]; then
 fi
 
 # Build once; reuse thereafter.
-if image_exists && [ "$force" = 0 ]; then
+installed_php=$($DOCKER image inspect --format '{{ index .Config.Labels "agent-tools.php" }}' "$tag" 2>/dev/null || true)
+installed_packages=$($DOCKER image inspect --format '{{ index .Config.Labels "agent-tools.packages" }}' "$tag" 2>/dev/null || true)
+[ "$installed_packages" = '<no value>' ] && installed_packages=""
+packages_to_install="$installed_packages"
+for package in "${extra_packages[@]}"; do
+  case " $packages_to_install " in
+    *" $package "*) ;;
+    *) packages_to_install="${packages_to_install:+$packages_to_install }$package" ;;
+  esac
+done
+if image_exists && [ "$force" = 0 ] \
+  && { [ "$with_php" = 0 ] || [ "$installed_php" = 1 ]; } \
+  && [ "$installed_packages" = "$packages_to_install" ]; then
   echo ">> '$tag' already built -- reusing (pass --force to rebuild)."
 else
+  [ "$installed_php" = 1 ] && with_php=1
   echo ">> building '$tag' (mingw=$with_mingw toolchain=$default_mingw x86_64=$arch_x86_64 i686=$arch_i686) ..."
   DOCKER_BUILDKIT=0 $DOCKER build -t "$tag" \
     --build-arg "WITH_MINGW=$with_mingw" \
+    --build-arg "WITH_PHP=$with_php" \
+    --build-arg "EXTRA_PACKAGES=$packages_to_install" \
+    --label "agent-tools.php=$with_php" \
+    --label "agent-tools.packages=$packages_to_install" \
     --build-arg "WITH_NASM=$with_nasm" \
     --build-arg "DEFAULT_MINGW=$default_mingw" \
     --build-arg "ARCH_X86_64=$arch_x86_64" \

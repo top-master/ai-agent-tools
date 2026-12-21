@@ -23,15 +23,18 @@ cd "$(dirname "$0")"
 
 DOCKER="${DOCKER:-docker}"
 image="agent-tools:wine"
+custom_name=""
 # The container runs as the invoking user, also under sudo (SUDO_UID and
 # SUDO_GID name that user then), so whatever the exe writes into a forwarded
 # dir belongs to that user, never root.
 owner_uid=${SUDO_UID:-$(id -u)}
 owner_gid=${SUDO_GID:-$(id -g)}
 mingw_rt=0
+require_php=0
 auth=0
 exe=""
 forwards=()
+environment=()
 extra=()
 
 abspath() { case "$1" in /*) printf '%s\n' "$1";; *) printf '%s\n' "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")";; esac; }
@@ -43,6 +46,10 @@ while [ $# -gt 0 ]; do
     --forward=*|-f=*) forwards+=("${1#*=}"); shift ;;
     --forward|-f)     [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }; forwards+=("$2"); shift 2 ;;
     --mingw)          image="agent-tools:wine-mingw"; mingw_rt=1; shift ;;
+    --php)            require_php=1; shift ;;
+    --name=*)         custom_name="${1#*=}"; [ -n "$custom_name" ] || { echo '--name requires an image name' >&2; exit 2; }; shift ;;
+    --name)           [ $# -ge 2 ] && [ -n "$2" ] || { echo '--name requires an image name' >&2; exit 2; }; custom_name="$2"; shift 2 ;;
+    --env=*)          environment+=(-e "${1#*=}"); shift ;;
     --auth)           auth=1; shift ;;
     --)               shift; extra=("$@"); break ;;
     -h|--help)        sed -n '2,19p' "$0"; exit 0 ;;
@@ -50,6 +57,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+[ -z "$custom_name" ] || image="$custom_name"
 [ -n "$exe" ] || { echo "error: --run=<path-to.exe> is required" >&2; exit 2; }
 exe="$(abspath "$exe")"
 # A missing bind-mount source is created by the Docker daemon, owned by root,
@@ -70,15 +78,20 @@ echo ">> wine-running: $exe   (image: $image; forwards: ${forwards[*]:-none})"
 # Inside the container: convert each forwarded dir to a Windows path for WINEPATH
 # (Wine's DLL search path), then run the exe, under Xvfb with --auth.
 display=()
-[ "$auth" -eq 1 ] && display=(xvfb-run -a)
+if [ "$auth" -eq 1 ]; then
+  mounts+=(-v "$PWD/xvfb-ready.sh":"$PWD/xvfb-ready.sh":ro)
+  display=(bash "$PWD/xvfb-ready.sh")
+fi
 $DOCKER run --rm \
   --user "$owner_uid:$owner_gid" \
   -e HOME=/tmp/wine-home \
   -e WINEPREFIX=/tmp/wine-home/.wine \
+  "${environment[@]}" \
   "${mounts[@]}" \
   -e WINEDEBUG=-all \
   -e FWD_DIRS="$fwd_dirs" \
   -e MINGW_RT="$mingw_rt" \
+  -e REQUIRE_PHP="$require_php" \
   -e EXE="$exe" \
   "$image" \
   ${display[@]+"${display[@]}"} bash -lc '
@@ -86,6 +99,10 @@ $DOCKER run --rm \
       # user owns neither the image default under /opt nor /tmp itself, hence
       # a HOME (holding the WINEPREFIX) made by that user.
       mkdir -p "$HOME"
+      if [ "$REQUIRE_PHP" = 1 ] && ! command -v php >/dev/null 2>&1; then
+          echo "PHP is missing from the selected Wine image" >&2
+          exit 1
+      fi
       wp=""
       IFS=":"
       dirs=$FWD_DIRS
