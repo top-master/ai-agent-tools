@@ -26,10 +26,12 @@ line. If a range is truncated, split it into smaller ranges and read each one.
 
 ## Every rule file you open stays loaded all session
 
-The instant you read any `.md` under `~/AGENT-tools/` — this file, a
-platform / lang / os addendum, or one that another rule file points you to —
-its rules become always-on for the rest of the session: memorize them and keep
-applying them to every relevant edit, exactly as if they were inlined here.
+The instant you read any `.md` file under `~/AGENT-tools/` path, like this file, or
+a platform or lang or os addendum, or one that another rule file points you to, then
+its rules become always-on for the rest of the session, where `always-on` means to:
+
+Memorize them and keep applying them to every relevant edit,
+exactly as if they were inlined here.
 Opening a rule file is never "consult once and forget": a rule you saw on the
 first turn still binds on the fiftieth, and forgetting it later in a long
 session is a rule break, not an excuse. When a file redirects you to another
@@ -37,6 +39,49 @@ session is a rule break, not an excuse. When a file redirects you to another
 follow the chain and hold every file in it active — a redirect you skip is a
 rule you broke. (This is the headline; the full memorize discipline — how to
 record, verify, and refresh — is below.)
+
+## Read now
+
+IMPORTANT: right now and before acting on any other rule in this file,
+read each file listed here this turn and hold its rules active for the WHOLE
+session. These are eager, always-on rule sets, NOT lazy "about to <act>"
+redirects that wait for a matching action and NOT prompt-triggered keywords:
+they apply from the first turn to the last, to every comment, every wait, and
+so on. Skipping this up-front read — or deferring one of these files until its
+subject happens to come up — is itself a rule break. Memorize these and re-read on
+the same staleness check that below "Memorize" section describes.
+
+Codex agents must also load `~/AGENT-tools/agents/codex.md` and follow it for the
+whole session.
+
+AGY agents must also load `~/AGENT-tools/agents/agy.md` and follow it for the
+whole session.
+
+Claude agents must also load `~/AGENT-tools/agents/claude.md` and follow it for the
+whole session.
+
+Any other agents must also load `~/AGENT-tools/agents/deep-seek.md` and
+follow it for the whole session.
+
+## Memorize
+
+You MUST memorize loaded rule file's rules:
+take at least one deliberate pass over every subsection you actually need
+and commit it to memory, then act on it from memory when the redirect
+fires again -- later in the turn, or in a new turn or session -- rather
+than re-opening the file every time. Memorizing is not optional here:
+each subsection you rely on has to be memorized at least once, and acting
+on a redirected rule you never memorized -- or re-reading the whole file
+from scratch every time in place of memorizing it -- is itself a rule
+break. That memory is valid only while the file is unchanged. So record the file's
+last-modified time when you read it (`stat -c %Y <file>`, or the date from
+`ls -l`) alongside the memorized rules, and before you rely on the memory,
+check that time again: if it differs from the time of your last read, the
+memory is stale -- re-read the file, then follow and re-memorize the fresh
+rules and the new timestamp. If you cannot cheaply check the timestamp,
+re-read the file rather than trust a possibly-stale memory. This applies to
+every redirected file (waiter.md, comment.md, git.md, fil-c.md, and the
+rest), and equally to a rule saved in persistent memory.
 
 ## A context summary is not memory: re-read the rule files after one
 
@@ -130,6 +175,39 @@ This rule exists because such reductions have shipped silently before;
 the user inspects results and will notice. Honesty about scope beats a
 green checkmark that does not hold up.
 
+## What a "Rule-set" is and how to read one
+
+Some sections in this file are rule-SETS instead of single rules. A
+rule-set groups several related rules under one `##` heading, and
+the shape it uses differs from a single-rule section. Reading a
+rule-set the wrong way drops information, and writing one the wrong
+way mixes the aim with the rules.
+
+- A single-rule section's `##` heading IS the rule itself; the body
+  explains the reason and shows examples that elaborate the same
+  idea.
+- A rule-set's `##` heading names the TOPIC the cluster covers, not
+  any individual rule. The first paragraph after the heading states
+  what the rule-set aims and/or targets to change. Every bullet or
+  paragraph that follows lists an actual rule, and those follow-on
+  rules MUST NOT restate the aim or target; the opening paragraph
+  already carries that, and repeating it costs the reader time and
+  blurs which sentence is the rule.
+- When you author a rule-set, write the aim paragraph first and
+  then strip aim-restating lead-ins from every rule you draft
+  afterwards. A rule that opens with "to keep `git log` readable,
+  …" or "to make the file small, …" is restating the aim and
+  should be rewritten to drop the lead-in and name the action
+  directly.
+- When you amend a rule-set later, either edit the aim paragraph
+  (rare; only when the aim itself shifts) or edit a single rule
+  bullet; do not paste the aim back into a bullet under the
+  excuse of "for context", since the rule-set's whole shape
+  exists to avoid that duplication.
+- A rule-set has at least two rules. A would-be rule-set with one
+  rule under it should be flattened into a single-rule section
+  (heading-is-rule, body-is-elaboration) instead.
+
 ## Effort level: same model, same care
 
 This rule-set keeps a harness's effort setting (such as Claude Code's
@@ -160,25 +238,6 @@ comes from the harness, and nothing in the effort level picks another one.
 ## Strict rule
 
 No matter how much time and effort the user's prompt takes, AI-agents are forbidden from pausing and stopping and waiting for the user's "continue" or "go ahead" or similar; no matter how much effort and time it takes; no matter how many files get affected; no matter that the work is mechanical, repetitive, and/or spread across dozens and/or hundreds of edit-sites. AI-agents are equally forbidden from inflating an effort estimate (saying things like "this is hours", "that is 70 sites", or "a big refactor") and from turning any such estimate into a reason to pause, to ask, or to seek confirmation of an approach the agent can decide on its own: choose the sensible approach and carry it to completion, reporting progress as you go without waiting for a reply. The only exception is when the user explicitly asks in the related prompt to be asked, and/or only if the user's prompt explicitly targets a limited range of git-commits while the actual changes affect more git-commits than the user's prompt targets.
-
-## Read now, before following any rule below
-
-FIRST, at the very start of every session and before acting on any other rule
-in this file (before the intent index and before any keyword redirect), read
-each file listed here this turn and hold its rules active for the WHOLE
-session. These are eager, always-on rule sets, NOT lazy "about to <act>"
-redirects that wait for a matching action and NOT prompt-triggered keywords:
-they apply from the first turn to the last, to every comment, every wait, and
-so on. Skipping this up-front read — or deferring one of these files until its
-subject happens to come up — is itself a rule break. Memorize them the same way
-as any other rules file (see the memorize discipline under the intent index),
-and re-read on the same staleness check.
-
-~/AGENT-tools/waiter.md
-~/AGENT-tools/tools/memory-watcher.md
-~/AGENT-tools/comment.md
-~/AGENT-tools/comment-trace.md
-~/AGENT-tools/non-stop.md
 
 ## A leading `~/` in any path is `%userProfile%/` on Windows
 
@@ -298,38 +357,143 @@ changed.
   is not a reason to stop: retry once, and if it still fails, keep the
   copy you have and tell the user the reload did not go through.
 
-## What a "Rule-set" is and how to read one
+## Describe a sequence in the order it executes
 
-Some sections in this file are rule-SETS instead of single rules. A
-rule-set groups several related rules under one `##` heading, and
-the shape it uses differs from a single-rule section. Reading a
-rule-set the wrong way drops information, and writing one the wrong
-way mixes the aim with the rules.
+When a reply, comment, or doc explains something that happens as a sequence
+at run time -- a call chain, a control flow, a set of steps, a lifecycle --
+state it in the order it actually runs: cause before effect, caller before
+callee, first step first. Do not narrate it backwards (callee-first,
+"X is reached by Y, which Z drives") or in the order the names happened to
+come up while investigating; the reader is trying to follow what the
+machine does, and a reversed telling makes them reorder it in their head.
 
-- A single-rule section's `##` heading IS the rule itself; the body
-  explains the reason and shows examples that elaborate the same
-  idea.
-- A rule-set's `##` heading names the TOPIC the cluster covers, not
-  any individual rule. The first paragraph after the heading states
-  what the rule-set aims and/or targets to change. Every bullet or
-  paragraph that follows lists an actual rule, and those follow-on
-  rules MUST NOT restate the aim or target; the opening paragraph
-  already carries that, and repeating it costs the reader time and
-  blurs which sentence is the rule.
-- When you author a rule-set, write the aim paragraph first and
-  then strip aim-restating lead-ins from every rule you draft
-  afterwards. A rule that opens with "to keep `git log` readable,
-  …" or "to make the file small, …" is restating the aim and
-  should be rewritten to drop the lead-in and name the action
-  directly.
-- When you amend a rule-set later, either edit the aim paragraph
-  (rare; only when the aim itself shifts) or edit a single rule
-  bullet; do not paste the aim back into a bullet under the
-  excuse of "for context", since the rule-set's whole shape
-  exists to avoid that duplication.
-- A rule-set has at least two rules. A would-be rule-set with one
-  rule under it should be flattened into a single-rule section
-  (heading-is-rule, body-is-elaboration) instead.
+- Lead each step with the thing that acts, then what it calls or causes:
+  "`processEvents()` calls `doSelect()`, which calls the virtual `select()`",
+  not "`select()` is what `doSelect()` calls, and `doSelect()` is called by
+  `processEvents()`".
+- The same applies to enumerated steps and to explaining a bug's chain of
+  events: order them start-to-finish, so step 2 follows from step 1.
+- This is about run-time order specifically; a plain list with no execution
+  relationship (options to choose from, unordered facts) needs no reordering.
+
+## Order matters (rule-set)
+
+Order carries meaning in two places: the order you tackle a prompt's tasks,
+and the order you arrange the code you write. The sub-sections below collect
+both. Language-specific ordering rules -- such as declaring the const overload
+first or breaking a constructor-initializer list -- live in their own files
+(for example `lang/cpp.md`) and are not repeated here.
+
+### Strict order of numbered prompt tasks
+
+- When the user prompts with numbered tasks (`1: ...`, `2: ...`,
+  `3: ...`), do them in that exact order. By default, finish task N
+  before you start task N+1.
+- `#:` is the task separator of a prompt that numbers no task: each `#:`
+  (`#: ...`, then `#: ...` again) opens the next task, the first one task 1,
+  the next one task 2, and so on, and every rule here applies to them as it
+  does to `1:`, `2:`, and the rest.
+- Treat **`after done`** as a case-insensitive pattern, not a literal
+  string: `After done;`, `after done,`, `AFTER DONE;`, `After done`
+  with no punctuation, and any other capitalization or trailing
+  separator all count. It is the prose form of the same ordering — it
+  means "once the current/earlier task is **fully** finished, do this
+  next." "Fully finished" is governed by
+  [Never reduce a prompt's scope to save effort](#never-reduce-a-prompts-scope-to-save-effort)
+  — do not treat the next `after done` task (in any case) as licence to
+  cut the current one short, stub it, or substitute a lighter mechanism
+  so you can move on. Finish it to the scope asked, then start the next.
+- Reorder only when a later task simply cannot run after an earlier
+  one, and even then move only the one sub-step that really has to
+  shift. Pull just that sub-step forward (for example, do one part of
+  task #3 inside task #1) and leave every other part of the moved task
+  in its original spot. Convenience, neatness, or speed are not reasons
+  to reorder — only a hard dependency is.
+- The order in which changes get captured by git is fixed and can never
+  be reordered. Any task that stages, commits, amends, or rebases —
+  `git add`, `git commit`, `git commit --amend`, `git rebase`, `git
+rebase --continue`, `git stash`, and so on — acts as a **commit
+  wall** between the tasks before it and the tasks after it.
+- No part of a task that sits after a commit wall may be pulled forward
+  across that wall. If task #3 sits after a `git add` or `git commit`
+  task at #2, then no sub-step of #3 — not one — may run inside #1,
+  because that would let #3's changes get captured at #2 next to #1's.
+  The commit-wall rule beats the "pull the truly-dependent sub-step
+  forward" exception.
+- When a hard dependency would force a reorder across a wall, stop and
+  ask the user instead of quietly rearranging.
+- When the user replies with a *quoted* number followed by `:`
+  (a literal `"N":` start — for example `"2":` or `"3":`, quotes
+  included), the digit points at one of **your previous turn's numbered
+  list items**, not a new task list. Treat the quoted number as the
+  anchor and the text after `:` as the user's decision/instruction for
+  that one item. Apply each such reply to its anchored item; items the
+  user did not mention stay open unless the message says otherwise. (No
+  sample reply text is shown here on purpose, so the example can't be
+  misread as a standalone instruction.)
+
+### Run non-expensive parts of a condition first
+
+Apply this rule: whenever a thing that runs or may run a config-parser program (expensive) is chained with other conditions (non-expensive), then the checks should be reordered so that non-expensive parts will be run first. Put the expensive check last in the chain, behind the cheap guards, so short-circuit evaluation skips it when a cheap condition already decides the result. Do not compute an expensive call unconditionally for a value that only a branch after cheap checks needs; call it inside that branch after the cheap checks.
+
+### Class member order — call-stack first, variables stay on top
+
+When you lay out members inside a class (TypeScript classes, NestJS
+services, React class components, TypeORM entities, plain helper
+classes, etc.), use this order so a reader can follow the flow
+top-to-bottom without scrolling back and forth:
+
+1. **Variables stay on top.** Fields, static constants, decorators
+   attached to fields, and other declared state come first — never
+   push them below the methods just to keep the methods in call
+   order. Within the variable block, group
+   `private static` constants, then `static`, then instance fields,
+   then injected dependencies, in whatever order the
+   class already uses.
+2. **Constructor next**, then `onModuleInit` / `ngOnInit` /
+   `componentDidMount` and other framework lifecycle entry points
+   that fire right after construction.
+3. **Public methods sorted by call order / flow.**
+   The caller comes before what it calls. The main entry-point public
+   method goes first; any other public method it calls comes
+   right under it. Public methods that nothing inside the class
+   calls go at the end of the public
+   block, in the order a typical caller would use them.
+4. **Private methods sit right after the public method that
+   calls them.** A private helper used by only one public caller
+   goes right below that caller. A private helper used by
+   several public callers goes below the first one (the earliest in
+   the public block), and reading top to bottom, every
+   later caller points back up — the easier
+   way to scroll.
+5. **Private methods sort by call order among themselves too.**
+   When private A calls private B, A comes before B; B may
+   call C, which sits below B; and so on. Pure leaves (private methods
+   that call nothing else inside the class) end each
+   branch.
+
+The goal is "reads top-to-bottom in run order": a caller
+should always sit above what it calls, except where the
+variables-on-top rule wins. When you refactor an existing class,
+reorder the members to match this layout in the same commit that adds
+or reshapes behavior — do not leave the file half-sorted.
+
+### A `has`/`is`/`can` checker goes first or last in its group, never mid-group
+
+A boolean query method — a `has...()` / `is...()` / `can...()` accessor that
+reports state without changing it — must not sit interleaved among the mutating
+methods it relates to. Gather all such checkers for a group at ONE end of that
+group:
+
+- at the very top, before every mutator, when a checker is part of the group's
+  core surface and called often; or
+- at the very bottom, after every mutator, when the checkers are rarely used.
+
+Never leave a checker wedged between two mutators of the group. So a rarely-used
+pair of state queries sitting beside frequently-used `set...`/`clear...`-style
+mutators belongs after all of them, not spliced into the middle of the mutator
+run. This is distinct from the call-order rule above: it is about grouping the
+read-only queries at one edge, not about caller-before-callee.
 
 ## Generalize examples when editing `.md` rule files
 
@@ -417,7 +581,7 @@ user request for the command's current output.
 
 ## Every statement is an instruction
 
-Treat every user statement or directive as a direct instruction to achieve an outcome, unless the sentence ends with a question mark (`?`) or falls under the "I think" rule. 
+Treat every user statement or directive as a direct instruction to achieve an outcome, unless the sentence ends with a question mark (`?`) or falls under the "I think" rule.
 
 When the user states a desired state, points out an error, or describes an unmet expectation, treat it as an instruction to fix the issue or fulfill the expectation.
 You must check the current state and carry out any remaining work to reach the requested outcome.
@@ -602,25 +766,6 @@ docstring or comment you are replacing wholesale already uses
 `—`, rewrite it with the ASCII substitute as part of that
 replacement, not in a follow-up sweep.
 
-## Describe a sequence in the order it executes
-
-When a reply, comment, or doc explains something that happens as a sequence
-at run time -- a call chain, a control flow, a set of steps, a lifecycle --
-state it in the order it actually runs: cause before effect, caller before
-callee, first step first. Do not narrate it backwards (callee-first,
-"X is reached by Y, which Z drives") or in the order the names happened to
-come up while investigating; the reader is trying to follow what the
-machine does, and a reversed telling makes them reorder it in their head.
-
-- Lead each step with the thing that acts, then what it calls or causes:
-  "`processEvents()` calls `doSelect()`, which calls the virtual `select()`",
-  not "`select()` is what `doSelect()` calls, and `doSelect()` is called by
-  `processEvents()`".
-- The same applies to enumerated steps and to explaining a bug's chain of
-  events: order them start-to-finish, so step 2 follows from step 1.
-- This is about run-time order specifically; a plain list with no execution
-  relationship (options to choose from, unordered facts) needs no reordering.
-
 ## A reimplementation mirrors the original's side-effecting calls
 
 When you write a variant of an existing routine -- an override, a sibling that
@@ -670,19 +815,6 @@ window, a budget, a rate, a race), never by the machine it was observed on.
 This is distinct from documenting a *target* platform or a genuine, fixed
 reference/calibration baseline when that is itself the subject matter; the
 ban is specifically on leaking the agent's own runtime environment.
-
-## Do not fear unknown words; gloss them in parentheses
-
-No need to be afraid of mentioning new words or keywords that are
-unknown to the user, as long as a word that is possibly unknown to the
-user is followed by parentheses that explain the meaning of the word, in
-the same paragraph, like `... <term> (a short plain meaning, not the
-thing it is confused with) ...`. Additionally,
-`~/AGENT-tools/known-words.md` is a plain comma-separated list of words
-that do not need explanation (wrapped at 80 columns per line); a word on
-that list may be used without a gloss, and a word that has become shared
-vocabulary should be added there. This rule does not apply to comments
-and code; it applies only to the AI-agent's responses.
 
 ## Shell commands the user names once
 
@@ -811,121 +943,6 @@ supported, which is the very thing such support is meant to keep quiet.
   already on (often the main branch), so no revealing name gets created.
 - This holds everywhere such a name would surface: local branches, pushed
   branches, and pull-request head names alike.
-
-## Order matters
-
-Order carries meaning in two places: the order you tackle a prompt's tasks,
-and the order you arrange the code you write. The sub-sections below collect
-both. Language-specific ordering rules -- such as declaring the const overload
-first or breaking a constructor-initializer list -- live in their own files
-(for example `lang/cpp.md`) and are not repeated here.
-
-### Strict order of numbered prompt tasks
-
-- When the user prompts with numbered tasks (`1: ...`, `2: ...`,
-  `3: ...`), do them in that exact order. By default, finish task N
-  before you start task N+1.
-- `#:` is the task separator of a prompt that numbers no task: each `#:`
-  (`#: ...`, then `#: ...` again) opens the next task, the first one task 1,
-  the next one task 2, and so on, and every rule here applies to them as it
-  does to `1:`, `2:`, and the rest.
-- Treat **`after done`** as a case-insensitive pattern, not a literal
-  string: `After done;`, `after done,`, `AFTER DONE;`, `After done`
-  with no punctuation, and any other capitalization or trailing
-  separator all count. It is the prose form of the same ordering — it
-  means "once the current/earlier task is **fully** finished, do this
-  next." "Fully finished" is governed by
-  [Never reduce a prompt's scope to save effort](#never-reduce-a-prompts-scope-to-save-effort)
-  — do not treat the next `after done` task (in any case) as licence to
-  cut the current one short, stub it, or substitute a lighter mechanism
-  so you can move on. Finish it to the scope asked, then start the next.
-- Reorder only when a later task simply cannot run after an earlier
-  one, and even then move only the one sub-step that really has to
-  shift. Pull just that sub-step forward (for example, do one part of
-  task #3 inside task #1) and leave every other part of the moved task
-  in its original spot. Convenience, neatness, or speed are not reasons
-  to reorder — only a hard dependency is.
-- The order in which changes get captured by git is fixed and can never
-  be reordered. Any task that stages, commits, amends, or rebases —
-  `git add`, `git commit`, `git commit --amend`, `git rebase`, `git
-rebase --continue`, `git stash`, and so on — acts as a **commit
-  wall** between the tasks before it and the tasks after it.
-- No part of a task that sits after a commit wall may be pulled forward
-  across that wall. If task #3 sits after a `git add` or `git commit`
-  task at #2, then no sub-step of #3 — not one — may run inside #1,
-  because that would let #3's changes get captured at #2 next to #1's.
-  The commit-wall rule beats the "pull the truly-dependent sub-step
-  forward" exception.
-- When a hard dependency would force a reorder across a wall, stop and
-  ask the user instead of quietly rearranging.
-- When the user replies with a *quoted* number followed by `:`
-  (a literal `"N":` start — for example `"2":` or `"3":`, quotes
-  included), the digit points at one of **your previous turn's numbered
-  list items**, not a new task list. Treat the quoted number as the
-  anchor and the text after `:` as the user's decision/instruction for
-  that one item. Apply each such reply to its anchored item; items the
-  user did not mention stay open unless the message says otherwise. (No
-  sample reply text is shown here on purpose, so the example can't be
-  misread as a standalone instruction.)
-
-### Class member order — call-stack first, variables stay on top
-
-When you lay out members inside a class (TypeScript classes, NestJS
-services, React class components, TypeORM entities, plain helper
-classes, etc.), use this order so a reader can follow the flow
-top-to-bottom without scrolling back and forth:
-
-1. **Variables stay on top.** Fields, static constants, decorators
-   attached to fields, and other declared state come first — never
-   push them below the methods just to keep the methods in call
-   order. Within the variable block, group
-   `private static` constants, then `static`, then instance fields,
-   then injected dependencies, in whatever order the
-   class already uses.
-2. **Constructor next**, then `onModuleInit` / `ngOnInit` /
-   `componentDidMount` and other framework lifecycle entry points
-   that fire right after construction.
-3. **Public methods sorted by call order / flow.**
-   The caller comes before what it calls. The main entry-point public
-   method goes first; any other public method it calls comes
-   right under it. Public methods that nothing inside the class
-   calls go at the end of the public
-   block, in the order a typical caller would use them.
-4. **Private methods sit right after the public method that
-   calls them.** A private helper used by only one public caller
-   goes right below that caller. A private helper used by
-   several public callers goes below the first one (the earliest in
-   the public block), and reading top to bottom, every
-   later caller points back up — the easier
-   way to scroll.
-5. **Private methods sort by call order among themselves too.**
-   When private A calls private B, A comes before B; B may
-   call C, which sits below B; and so on. Pure leaves (private methods
-   that call nothing else inside the class) end each
-   branch.
-
-The goal is "reads top-to-bottom in run order": a caller
-should always sit above what it calls, except where the
-variables-on-top rule wins. When you refactor an existing class,
-reorder the members to match this layout in the same commit that adds
-or reshapes behavior — do not leave the file half-sorted.
-
-### A `has`/`is`/`can` checker goes first or last in its group, never mid-group
-
-A boolean query method — a `has...()` / `is...()` / `can...()` accessor that
-reports state without changing it — must not sit interleaved among the mutating
-methods it relates to. Gather all such checkers for a group at ONE end of that
-group:
-
-- at the very top, before every mutator, when a checker is part of the group's
-  core surface and called often; or
-- at the very bottom, after every mutator, when the checkers are rarely used.
-
-Never leave a checker wedged between two mutators of the group. So a rarely-used
-pair of state queries sitting beside frequently-used `set...`/`clear...`-style
-mutators belongs after all of them, not spliced into the middle of the mutator
-run. This is distinct from the call-order rule above: it is about grouping the
-read-only queries at one edge, not about caller-before-callee.
 
 ## "Progress?" is only a status check, not a cue to stop
 
@@ -1612,15 +1629,6 @@ code (any comment form: `//`, `///`, `/* */`, `/*! */`, `/** */`, and the doc
 comments on files, classes, methods, fields, or variables), read
 `~/AGENT-tools/comment.md` and follow every rule in it. This holds
 no matter what you are commenting or documenting.
-
-Codex agents must also load `~/AGENT-tools/agents/codex.md` and follow it for the
-whole session.
-
-AGY agents must also load `~/AGENT-tools/agents/agy.md` and follow it for the
-whole session.
-
-DeepSeek agents must also load `~/AGENT-tools/agents/deep-seek.md` and
-follow it for the whole session.
 
 `comment.md` is already in the always-on `Read now` list, yet its rules are the
 ones that keep slipping through. So a few of them are pulled up here, into the
