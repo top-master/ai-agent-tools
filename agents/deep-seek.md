@@ -15,6 +15,19 @@ read one range per tool call:
 Continue with `95,194p`, `189,288p`, and overlapping ranges through the last
 line. If a range is truncated, split it into smaller ranges and read each one.
 
+## Read now, before following any rule below
+
+IMPORTANT: right now and before acting on any other rule in this file, read
+each file listed here this turn and hold its rules active for the WHOLE
+session. These are eager, always-on rule sets, NOT lazy "about to <act>"
+redirects that wait for a matching action and NOT prompt-triggered keywords:
+they apply from the first turn to the last, to every comment, every wait, and
+so on. Skipping this up-front read or deferring one of these files until its
+subject happens to come up is itself a rule break. Hence, memorize and
+follow these for the whole session:
+
+~/AGENT-tools/AGENTS.md
+
 ## Git
 
 ### Leave staged changes staged and apply edits unstaged
@@ -130,3 +143,18 @@ Introduce an exception or difference only after that baseline, and name the
 baseline it differs from. Never open a paragraph with an exception, exclusion,
 or contrast before the reader knows what is being excluded or what the
 difference is from.
+
+## Prompt tasks
+
+### Apply each `#:` task in its own commit before the next
+
+Each `#:` opens the next task of a prompt that numbers no task: the first `#:`
+opens task 1, the next opens task 2, and so on. Do the tasks in their order,
+and finish task N fully before you start task N+1.
+
+Apply each `#:` task in a separate commit, and start the next `#:` task only
+after that commit is made. The commit is a commit wall between the tasks: no
+part of a later task may run before the commit of the task before it, and this
+wall beats the exception that lets a truly dependent sub-step move forward.
+Reorder only when a later task cannot run after an earlier one. When a hard
+dependency would force a reorder across a commit wall, stop and ask the user.
