@@ -5,6 +5,7 @@
 #
 #   ./run.sh --run=<abs/path.exe> [--forward=<path>]... [--mingw] [--auth] [-- <exe args>]
 #   --filc makes Fil-C available inside the container.
+#   --ipv6 enables the IPv6 bridge; --no-ipv6 disables it.
 #   short forms:  -r=<exe>   -f=<path>
 #
 # Each --forward path is bind-mounted at the SAME path inside the container (so
@@ -34,6 +35,7 @@ mingw_rt=0
 require_php=0
 require_filc=0
 auth=0
+ipv6=0
 exe=""
 forwards=()
 environment=()
@@ -54,6 +56,8 @@ while [ $# -gt 0 ]; do
     --name)           [ $# -ge 2 ] && [ -n "$2" ] || { echo '--name requires an image name' >&2; exit 2; }; custom_name="$2"; shift 2 ;;
     --env=*)          environment+=(-e "${1#*=}"); shift ;;
     --auth)           auth=1; shift ;;
+    --ipv6)           ipv6=1; shift ;;
+    --no-ipv6)        ipv6=0; shift ;;
     --)               shift; extra=("$@"); break ;;
     -h|--help)        sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown arg: '$1'" >&2; exit 2 ;;
@@ -69,6 +73,18 @@ exe="$(abspath "$exe")"
 
 # Bind-mount the exe's dir + every forwarded path at the SAME absolute path.
 mounts=(-v "$(dirname "$exe")":"$(dirname "$exe")")
+bridge_library=
+if [ "$ipv6" = 1 ]; then
+  ../IPv6-bridge/build.sh --headless
+  bridge_dir=$(../IPv6-bridge/build.sh --headless --get=build-dir)
+  bridge_library=$(realpath "$bridge_dir/libipv6bridge.so") || {
+    echo 'Cannot locate the built IPv6 bridge.' >&2
+    exit 1
+  }
+  [ -f "$bridge_library" ] || { echo 'IPv6 bridge library is missing.' >&2; exit 1; }
+  mounts+=(-v "$PWD/ipv6.sh":"$PWD/ipv6.sh":ro)
+  mounts+=(-v "$bridge_library":/tmp/ipv6-bridge.so:ro)
+fi
 if [ "$require_filc" = 1 ]; then
   . ./filc.sh
   filc_mount=$(filc_forward "$image")
@@ -100,6 +116,9 @@ $DOCKER run --rm \
   -e FWD_DIRS="$fwd_dirs" \
   -e MINGW_RT="$mingw_rt" \
   -e REQUIRE_PHP="$require_php" \
+  -e WINE_IPV6="$ipv6" \
+  -e WINE_IPV6_HELPER="$PWD/ipv6.sh" \
+  -e WINE_IPV6_LIBRARY=/tmp/ipv6-bridge.so \
   -e EXE="$exe" \
   "$image" \
   ${display[@]+"${display[@]}"} bash -lc '
@@ -107,6 +126,10 @@ $DOCKER run --rm \
       # user owns neither the image default under /opt nor /tmp itself, hence
       # a HOME (holding the WINEPREFIX) made by that user.
       mkdir -p "$HOME"
+      if [ "$WINE_IPV6" = 1 ]; then
+          . "$WINE_IPV6_HELPER"
+          wine_ipv6_setup || exit 1
+      fi
       if [ "$REQUIRE_PHP" = 1 ] && ! command -v php >/dev/null 2>&1; then
           echo "PHP is missing from the selected Wine image" >&2
           exit 1

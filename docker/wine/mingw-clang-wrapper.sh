@@ -52,4 +52,6 @@ if [ "$lang" = cxx ]; then
         -isystem "$g/include/c++" -isystem "$g/include/c++/$triple" \
         -isystem "$g/include/c++/backward" -B "$g" -L "$g" "$@"
 fi
-exec clang --target="$triple" -fms-extensions -Wno-unused-command-line-argument "$@"
+g=$(ls -d /usr/lib/gcc/"$triple"/*-posix 2>/dev/null | sort | tail -1)
+exec clang --target="$triple" -fms-extensions -Wno-unused-command-line-argument \
+    -B "$g" -L "$g" "$@"

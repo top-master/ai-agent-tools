@@ -326,6 +326,12 @@ DOCKER="sudo docker" ./test-xd-network.sh            # build XD's openssl module
 - **`--auth`** -- runs the exe under `xvfb-run`, a virtual display (it needs the
   image's `xauth`), so GUI-touching QtTest binaries work headlessly. Leave it
   off for a console-only test: the exe then runs straight under `wine`.
+- **`--ipv6`** builds and loads the IPv6 bridge for the Wine process.
+  Pass `--no-ipv6` to disable it.
+  The bridge synthesizes addresses in `64:ff9b::/96` from public IPv4 DNS
+  results. It translates connections to those addresses into IPv4-mapped
+  connections. Other IPv6 addresses use the system's normal routes. The
+  bridge operates at the socket API and does not forward raw IPv6 packets.
 
 ## Forwarding XD (or any Qt) -- and when it's even needed
 
@@ -419,6 +425,8 @@ default. `--real`, also spelled `--server`, checks the IP reported by
 `psip.me`. Without it the test compares `example.com` through the local server
 and directly after it stops. Set `SYNCTOOL_BIN` to use another native SyncTool,
 or `XRAY_BIN` to forward an existing Linux Xray executable.
+
+`--ipv6` and `--no-ipv6` select the IPv6 bridge for the test runner.
 
 The REALITY case uses a SoftEther session and a packet adapter in the test
 process. Wine does not provide the Windows VPN network driver, so it does not

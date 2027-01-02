@@ -99,16 +99,27 @@ pane_command() {
 
 # Returns a tmux pane from scroll mode to its application before typing.
 leave_scroll_mode() {
-    local target=$1 screen mode attempt
+    local target=$1 screen mode pane_id attempt
     screen=$(tmux capture-pane -p -t "$target" 2>/dev/null) \
         || die "cannot read the tmux screen"
     mode=$(tmux display-message -p -t "$target" '#{pane_in_mode}' 2>/dev/null) \
         || die "cannot read the tmux pane mode"
     if [ "$mode" = 1 ]; then
+        pane_id=$(tmux display-message -p -t "$target" '#{pane_id}' 2>/dev/null) \
+            || die "cannot read the tmux pane id"
+        case "$pane_id" in
+            %*[!0-9]*|%|[^%]*) die "invalid tmux pane id: $pane_id" ;;
+        esac
         for ((attempt=0; attempt<3; attempt++)); do
-            if tmux send-keys -t "$target" -X cancel 2>/dev/null; then
-                return 0
-            fi
+            # `pane_in_mode` includes tree and clock modes, which reject
+            # copy-mode cancellation. Check the mode inside tmux before
+            # sending a key so that a mode change cannot send it to the app.
+            tmux if-shell -F -t "$pane_id" \
+                '#{&&:#{pane_in_mode},#{==:#{pane_mode},copy-mode}}' \
+                "send-keys -t $pane_id -X cancel" 2>/dev/null || true
+            tmux if-shell -F -t "$pane_id" \
+                '#{&&:#{pane_in_mode},#{!=:#{pane_mode},copy-mode}}' \
+                "send-keys -t $pane_id Escape" 2>/dev/null || true
             mode=$(tmux display-message -p -t "$target" '#{pane_in_mode}' 2>/dev/null) \
                 || die "cannot read the tmux pane mode"
             [ "$mode" = 0 ] && return 0

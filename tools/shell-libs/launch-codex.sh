@@ -377,6 +377,40 @@ wait_for_notification_removal() {
     done
 }
 
+confirm_codex_goal() {
+    local prompt=$1
+    local session_id=${RESUME_ID:-${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}}
+    local attempt
+    [ -n "$session_id" ] || die "cannot verify the Codex goal without a session ID"
+    for ((attempt=0; attempt<30; attempt++)); do
+        if python3 - "$session_id" "$prompt" <<'PY'
+import os
+import sqlite3
+import sys
+
+session, prompt = sys.argv[1:]
+home = os.path.expanduser(os.environ.get("CODEX_HOME", "~/.codex"))
+try:
+    db = sqlite3.connect("file:" + os.path.join(home, "goals_1.sqlite") + "?mode=ro", uri=True)
+    row = db.execute("SELECT objective, status FROM thread_goals WHERE thread_id = ?", (session,)).fetchone()
+except sqlite3.Error:
+    sys.exit(1)
+if prompt == "/goal clear":
+    sys.exit(0 if row is None else 1)
+if prompt == "/goal resume":
+    sys.exit(0 if row and row[1] == "active" else 1)
+if prompt == "/goal pause":
+    sys.exit(0 if row and row[1] == "paused" else 1)
+sys.exit(0 if row and row[0] == prompt[len("/goal "):] else 1)
+PY
+        then
+            return 0
+        fi
+        sleep 1
+    done
+    die "Codex did not confirm the requested goal change"
+}
+
 launch_codex() {
     local target="" command tries screen found="" candidate candidate_command
     # Resolve a supplied session ID to its parent before resuming.
@@ -499,6 +533,9 @@ launch_codex() {
         # Submit each prompt before starting the next one.
         for prompt in "${RESUME_PROMPTS[@]}"; do
             type_codex_prompt "$target" "$prompt"
+            case "$prompt" in
+                '/goal clear'|'/goal resume'|'/goal pause'|'/goal '*) confirm_codex_goal "$prompt" ;;
+            esac
         done
     fi
     # Resume the goal once after delivery unless disabled.
@@ -508,6 +545,7 @@ launch_codex() {
         sleep 2
         # Require confirmation that the goal command left the draft.
         submit_codex_draft "$target" '/goal resume' || die "Codex goal command remains in the draft"
+        confirm_codex_goal '/goal resume'
         echo "Codex goal resume submitted."
     fi
     echo "Codex prompt delivered."

@@ -4,12 +4,15 @@ set -euo pipefail
 wine_dir=$(cd "$(dirname "$0")" && pwd)
 client_dir=${CLIENT_WINDOWS_DIR:-"$HOME/projects/vpnbackend/client-windows"}
 real_server=
+ipv6=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --real|--server) [ "$#" -ge 2 ] || { echo "$1 requires an address" >&2; exit 2; }; real_server=$2; shift 2 ;;
         --real=*|--server=*) real_server=${1#*=}; shift ;;
         --client) [ "$#" -ge 2 ] || { echo "$1 requires a path" >&2; exit 2; }; client_dir=$2; shift 2 ;;
         --client=*) client_dir=${1#*=}; shift ;;
+        --ipv6) ipv6=1; shift ;;
+        --no-ipv6) ipv6=0; shift ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -95,6 +98,9 @@ for library in "$xd_dir/bin/Qt5GuidE.dll" \
 done
 
 arguments=()
+if [ "$ipv6" = 1 ]; then
+    arguments+=(--ipv6)
+fi
 if [ -n "$real_server" ]; then
     arguments+=("--env=XRAY_TEST_REAL=$real_server")
 fi
